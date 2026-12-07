@@ -48,6 +48,11 @@
 .PARAMETER Build
     部署前先用 cargo zigbuild 建置 armv7-unknown-linux-musleabihf release。
 
+.PARAMETER ZigPath
+    搭配 -Build：指定這次建置用的 zig.exe（例如 PATH 上是開發版、要改用穩定版時）。
+    只影響這次執行；未指定時用 PATH 上的 zig。建置前會先做 zig cc 預檢，並跳過
+    cargo-zigbuild 的 python 查找（細節見 scripts\zigbuild-env.ps1）。
+
 .PARAMETER StageOnly
     只上傳並比對 sha256，不執行 control.sh update（正式站不會被重啟）。
     用來驗證連線與檔案，或想自己挑時間再上線時使用。
@@ -67,6 +72,9 @@
 
 .EXAMPLE
     .\scripts\deploy-armv7.ps1 -StageOnly
+
+.EXAMPLE
+    .\scripts\deploy-armv7.ps1 -Build -ZigPath D:\Runtime\zig\0.17.1\zig.exe
 #>
 [CmdletBinding()]
 param(
@@ -76,6 +84,7 @@ param(
     [string]$Binary,
     [string]$RemoteBase = '/opt/stock_crawler',
     [switch]$Build,
+    [string]$ZigPath,
     [switch]$StageOnly,
     [switch]$SkipVerify,
     [int]$BackgroundWaitSeconds = 90
@@ -308,18 +317,19 @@ function Complete-DeployMarker
 if ($Build)
 {
     Write-Host "建置 $RustTarget ..." -ForegroundColor Cyan
-    foreach ($tool in @('zig', 'cargo'))
+    if (-not (Get-Command cargo -ErrorAction SilentlyContinue))
     {
-        if (-not (Get-Command $tool -ErrorAction SilentlyContinue))
-        {
-            throw "找不到 $tool，請先安裝（完整的工具鏈檢查在 build.ps1）"
-        }
+        throw '找不到 cargo，請先安裝（完整的工具鏈檢查在 build.ps1）'
     }
     & cargo zigbuild -h *> $null
     if ($LASTEXITCODE -ne 0)
     {
         throw '找不到 cargo-zigbuild，請先執行 build.ps1（會自動安裝）或 cargo install --locked cargo-zigbuild'
     }
+    # 找不到 zig、zig 版本不相容、python 查找卡住，都在這裡先擋下，不必等到編譯中途。
+    . (Join-Path $PSScriptRoot 'zigbuild-env.ps1')
+    Set-ZigBuildEnvironment -ZigPath $ZigPath
+    Assert-ZigCc -RustTargets @($RustTarget)
 
     Push-Location $RepoRoot
     try
