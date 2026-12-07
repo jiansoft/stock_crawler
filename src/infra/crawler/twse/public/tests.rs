@@ -44,11 +44,26 @@ fn map_public_items_maps_rows_and_skips_short_rows() {
         ],
         // 欄位不足列：直接索引會 panic，必須被防護略過。
         vec!["3".to_string(), "殘缺列".to_string()],
+        // 申購期間實際承銷價「未訂出」→ 改取承銷價（2026-12-07 證交所實際回應的形狀）。
+        vec![
+            "4".to_string(),
+            "115/12/11".to_string(),
+            "耐特".to_string(),
+            "8058".to_string(),
+            "初上市".to_string(),
+            "115/12/07".to_string(),
+            "115/12/09".to_string(),
+            "1,000,000".to_string(),
+            "1,000,000".to_string(),
+            "59.8".to_string(),
+            "未訂出".to_string(),
+            "115/12/15".to_string(),
+        ],
     ];
 
     let result = map_public_items(data);
 
-    assert_eq!(result.len(), 2, "欄位不足列應被略過");
+    assert_eq!(result.len(), 3, "欄位不足列應被略過");
 
     let first = &result[0];
     assert_eq!(first.stock_symbol, "9999");
@@ -65,6 +80,86 @@ fn map_public_items_maps_rows_and_skips_short_rows() {
     assert_eq!(second.stock_symbol, "8888");
     assert_eq!(second.drawing_date, None, "「尚未公布」不是日期 → None");
     assert_eq!(second.offering_price, None, "「-」無法解析 → None");
+
+    let third = &result[2];
+    assert_eq!(third.stock_symbol, "8058");
+    assert_eq!(
+        third.offering_price,
+        Some(dec!(59.8)),
+        "實際承銷價未訂出時應改取承銷價，否則通知會顯示承銷價 0"
+    );
+}
+
+/// 以本機 mock server 取代證交所，驗證整次抓取失敗時的重試行為。
+mod retry {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::*;
+    use crate::core::util::http::mock_origin::with_origins;
+
+    const PUBLIC_PATH: &str = "/rwd/zh/announcement/publicForm";
+    const URL: &str =
+        "https://www.twse.com.tw/rwd/zh/announcement/publicForm?date=2026&response=json";
+    /// 零秒間隔：只驗證重試次數，不真的等待。
+    const NO_WAIT: [Duration; 2] = [Duration::ZERO, Duration::ZERO];
+
+    fn ok_body() -> serde_json::Value {
+        serde_json::json!({
+            "stat": "OK",
+            "date": "2026",
+            "title": "公開申購公告-抽籤日程表",
+            "fields": [],
+            "notes": [],
+            "total": 0,
+            "data": []
+        })
+    }
+
+    /// 2026-12-07 08:04 的情境：第一次 404，下一次恢復正常，整體應成功。
+    #[tokio::test]
+    async fn fetch_with_retry_recovers_after_transient_404() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(PUBLIC_PATH))
+            .respond_with(ResponseTemplate::new(404))
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(PUBLIC_PATH))
+            .respond_with(ResponseTemplate::new(200).set_body_json(ok_body()))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let uri = server.uri();
+        let origins = [("https://www.twse.com.tw", uri.as_str())];
+        let result = with_origins(&origins, fetch_with_retry(URL, &NO_WAIT)).await;
+
+        let res = result.expect("第二次請求恢復正常時應成功");
+        assert_eq!(res.stat.as_deref(), Some("OK"));
+    }
+
+    /// 每次都失敗時，第一次加上每個間隔各重試一次，之後回傳錯誤。
+    #[tokio::test]
+    async fn fetch_with_retry_gives_up_after_all_delays() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(PUBLIC_PATH))
+            .respond_with(ResponseTemplate::new(404))
+            .expect(3)
+            .mount(&server)
+            .await;
+
+        let uri = server.uri();
+        let origins = [("https://www.twse.com.tw", uri.as_str())];
+        let result = with_origins(&origins, fetch_with_retry(URL, &NO_WAIT)).await;
+
+        let err = result.expect_err("重試用盡仍 404 時應回傳錯誤");
+        assert!(err.to_string().contains("404"), "{err:#}");
+    }
 }
 
 #[tokio::test]
