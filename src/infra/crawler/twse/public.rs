@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use crate::core::util::datetime::TaipeiDateTime;
 use anyhow::Result;
 use jiff::ToSpan;
@@ -66,14 +68,25 @@ impl Public {
     }
 }
 
+/// 整次抓取失敗後，各次重試前的等待時間。
+///
+/// 證交所網站在早上 08:00 前後偶爾短暫異常：2026-12-01 08:04 連線逾時（網路層重試 3 次仍失敗）、
+/// 2026-12-07 08:04 回 404，幾秒後同一網址即恢復正常。HTTP 層對 4xx／5xx 不重試，
+/// 所以在這裡整次重抓；總等待約 2 分鐘，避免拖長關機等待。
+const RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_secs(20),
+    Duration::from_secs(40),
+    Duration::from_secs(60),
+];
+
 /// 抓取近期公開申購資料。
 ///
 /// 來源為 TWSE `publicForm` JSON API。函式會將回應中的民國日期轉成西元日期，
-/// 並整理為 `Public` 結構清單。
+/// 並整理為 `Public` 結構清單。整次抓取失敗時依 [`RETRY_DELAYS`] 間隔重試。
 ///
-/// # 錯誤
+/// # Errors
 ///
-/// 當 HTTP 請求或 JSON 解析失敗時回傳錯誤。
+/// 重試用盡後，HTTP 請求或 JSON 解析仍失敗時回傳最後一次的錯誤。
 pub async fn visit() -> Result<Vec<Public>> {
     let now = TaipeiDateTime::now();
     let date = now + 5.days();
@@ -83,7 +96,7 @@ pub async fn visit() -> Result<Vec<Public>> {
         year = date.year(),
         time = now.timestamp().as_millisecond()
     );
-    let res = util::http::get_json::<PublicFormResponse>(&url).await?;
+    let res = fetch_with_retry(&url, &RETRY_DELAYS).await?;
     let mut result: Vec<Public> = Vec::with_capacity(2048);
     let stat = match res.stat {
         None => {
@@ -105,11 +118,35 @@ pub async fn visit() -> Result<Vec<Public>> {
     Ok(result)
 }
 
+/// 取得 `publicForm` 回應；失敗時依 `delays` 逐一等待後重抓，`delays` 用完仍失敗才回傳錯誤。
+///
+/// 等待時間由參數傳入，測試可傳零秒間隔，不必真的等待。
+///
+/// # Errors
+///
+/// 第一次請求與所有重試都失敗時，回傳最後一次的錯誤。
+async fn fetch_with_retry(url: &str, delays: &[Duration]) -> Result<PublicFormResponse> {
+    let mut pending_delays = delays.iter();
+    loop {
+        let why = match util::http::get_json::<PublicFormResponse>(url).await {
+            Ok(res) => return Ok(res),
+            Err(why) => why,
+        };
+        let Some(&delay) = pending_delays.next() else {
+            return Err(why);
+        };
+        let delay_secs = delay.as_secs();
+        tracing::warn!(error = %why, delay_secs, "公開申購公告抓取失敗，稍後重試");
+        tokio::time::sleep(delay).await;
+    }
+}
+
 /// 將 TWSE `publicForm` API 的原始資料列整理成 [`Public`] 清單。
 ///
 /// 這是一個「純函式」——輸入只有已反序列化的資料列，不做任何網路 I/O，
 /// 可直接用組好的資料驗證（見下方測試）。民國日期（`115/07/21`）
-/// 在這裡轉成西元 `Date`；承銷價無法解析（如 `-`）時為 `None`。
+/// 在這裡轉成西元 `Date`；承銷價優先取「實際承銷價」，無法解析（如 `未訂出`）時改取「承銷價」，
+/// 兩者都無法解析（如 `-`）時為 `None`。
 fn map_public_items(data: Vec<Vec<String>>) -> Vec<Public> {
     let mut result: Vec<Public> = Vec::with_capacity(data.len());
 
@@ -135,7 +172,10 @@ fn map_public_items(data: Vec<Vec<String>>) -> Vec<Public> {
         p.offering_start_date = util::datetime::parse_taiwan_date(&item[5]);
         p.offering_end_date = util::datetime::parse_taiwan_date(&item[6]);
         p.issue_date = util::datetime::parse_taiwan_date(&item[11]);
-        p.offering_price = util::text::parse_decimal(&item[10], None).ok();
+        // 申購期間「實際承銷價」多為「未訂出」，此時改用「承銷價」，否則通知會顯示承銷價 0。
+        p.offering_price = util::text::parse_decimal(&item[10], None)
+            .or_else(|_| util::text::parse_decimal(&item[9], None))
+            .ok();
 
         result.push(p);
     }
