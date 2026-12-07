@@ -1,4 +1,11 @@
+# -ZigPath：指定這次建置用的 zig.exe（PATH 上是開發版時改用穩定版），只影響這次執行。
+param([string]$ZigPath)
+
 $ErrorActionPreference = 'Stop'
+
+# cargo-zigbuild 的 python 查找與 zig 預檢（見 scripts\zigbuild-env.ps1）。
+. (Join-Path $PSScriptRoot 'scripts\zigbuild-env.ps1')
+Set-ZigBuildEnvironment -ZigPath $ZigPath
 
 # armv7-unknown-linux-musleabihf: Raspberry Pi 3 (armv7l 32-bit, e.g. 5.10.103-v7+) 用的靜態連結執行檔
 $Targets = @('aarch64-unknown-linux-musl', 'armv7-unknown-linux-musleabihf')
@@ -110,6 +117,12 @@ if ($LASTEXITCODE -ne 0) {
         Write-Host 'Failed to install cargo-zigbuild.'
         exit 1
     }
+}
+try {
+    Assert-ZigCc -RustTargets $Targets
+} catch {
+    Write-Host $_.Exception.Message
+    exit 1
 }
 
 Write-Host "[7/9] Building $BinName for cross targets..."
