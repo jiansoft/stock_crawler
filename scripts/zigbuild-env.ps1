@@ -13,6 +13,9 @@
          會被拒絕（unknown CPU: 'generic'），要等到編譯 C 相依套件時才失敗。
          Assert-ZigCc 先用相同的 -target／-mcpu 跑一次 `zig cc --version`（有時間上限），
          不通就立即停下並說明怎麼修。
+         armv7 遇到開發版 zig 時，Assert-ZigCc 會自動改用 `-C target-cpu=cortex-a7` 避開 generic
+         （透過 CARGO_TARGET_*_RUSTFLAGS，只影響該 target，不影響 build script）；
+         已自行指定 target-cpu 的不覆寫。穩定版 zig 維持原本的 generic。
 
     所有設定都只改目前 PowerShell 行程的環境變數，不動使用者或系統設定。
 #>
@@ -21,6 +24,13 @@
 $ZigCcTargets = @{
     'armv7-unknown-linux-musleabihf' = @('arm-linux-musleabihf', 'generic+v7a+vfp3-d32+thumb2-neon')
     'aarch64-unknown-linux-musl'     = @('aarch64-linux-musl', 'generic')
+}
+
+# 開發版 zig 不認得 `generic` CPU 時的替代 target-cpu（只有 armv7 有實測過）：
+# Rust target → @(rustc 的 -C target-cpu, 預檢用的 zig -mcpu)。
+# cortex-a7 是 ARMv7-A + VFPv4 + NEON，正式站的 Raspberry Pi 3B（Cortex-A53）可以執行。
+$ZigDevCpuOverrides = @{
+    'armv7-unknown-linux-musleabihf' = @('cortex-a7', 'cortex_a7')
 }
 
 # 設定 cargo-zigbuild 的環境變數：可指定 zig 執行檔，並跳過 python 查找。
@@ -46,7 +56,39 @@ function Set-ZigBuildEnvironment
     }
 }
 
+# 讓指定的 Rust target 以 -C target-cpu=<TargetCpu> 建置（只改目前行程的環境變數）。
+# 使用者已自行指定 target-cpu 時不覆寫；回傳 $true 代表建置會使用明確的 target-cpu。
+function Set-ZigTargetCpu
+{
+    param(
+        [Parameter(Mandatory = $true)][string]$RustTarget,
+        [Parameter(Mandatory = $true)][string]$TargetCpu
+    )
+
+    $targetVar = 'CARGO_TARGET_' + $RustTarget.ToUpperInvariant().Replace('-', '_') + '_RUSTFLAGS'
+    foreach ($name in @('CARGO_ENCODED_RUSTFLAGS', 'RUSTFLAGS', $targetVar))
+    {
+        $current = [Environment]::GetEnvironmentVariable($name)
+        if ($current -match 'target-cpu')
+        {
+            return $true
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($env:CARGO_ENCODED_RUSTFLAGS))
+    {
+        return $false
+    }
+
+    $flag = "-C target-cpu=$TargetCpu"
+    # 只要設了 RUSTFLAGS，cargo 就會忽略 target 專屬的旗標，所以要接在 RUSTFLAGS 後面。
+    $name = $( if (-not [string]::IsNullOrWhiteSpace($env:RUSTFLAGS)) { 'RUSTFLAGS' } else { $targetVar } )
+    $existing = [Environment]::GetEnvironmentVariable($name)
+    [Environment]::SetEnvironmentVariable($name, ("$existing $flag").Trim())
+    return $true
+}
+
 # 以 cargo-zigbuild 實際使用的參數跑一次 zig cc，確認 zig 可用；失敗或逾時就 throw。
+# zig 是開發版而該 target 有替代 CPU 時，會順便設定 -C target-cpu（見 $ZigDevCpuOverrides）。
 function Assert-ZigCc
 {
     param(
@@ -66,6 +108,7 @@ function Assert-ZigCc
     }
     $version = (& $zig version 2>&1 | Select-Object -First 1)
     Write-Host "  zig $version（$zig）"
+    $isDevZig = "$version" -match '-dev'
 
     $logDir = Join-Path ([IO.Path]::GetTempPath()) 'cargo-zigbuild-preflight'
     New-Item -ItemType Directory -Force -Path $logDir | Out-Null
@@ -80,7 +123,18 @@ function Assert-ZigCc
             throw "zigbuild-env.ps1 尚未定義 $rustTarget 對應的 zig -target／-mcpu"
         }
 
-        $arguments = @('zig', 'cc', '--', '-target', $zigTarget[0], "-mcpu=$( $zigTarget[1] )", '--version')
+        $mcpu = $zigTarget[1]
+        $override = $ZigDevCpuOverrides[$rustTarget]
+        if ($isDevZig -and $null -ne $override)
+        {
+            if (Set-ZigTargetCpu -RustTarget $rustTarget -TargetCpu $override[0])
+            {
+                $mcpu = $override[1]
+                Write-Host "  開發版 zig 不認得 generic CPU，$rustTarget 改用 -C target-cpu=$( $override[0] )"
+            }
+        }
+
+        $arguments = @('zig', 'cc', '--', '-target', $zigTarget[0], "-mcpu=$mcpu", '--version')
         $process = Start-Process -FilePath 'cargo-zigbuild' -ArgumentList $arguments -NoNewWindow -PassThru `
             -RedirectStandardOutput $stdout -RedirectStandardError $stderr
         # Windows PowerShell 5.1 要先取過 Handle，結束後 ExitCode 才不會是 $null。
