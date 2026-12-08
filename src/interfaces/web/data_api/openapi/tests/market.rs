@@ -3,7 +3,7 @@
 use utoipa::OpenApi;
 
 use super::super::ApiDoc;
-use super::{assert_endpoint_responses, enum_values, get_operation, query_schema};
+use super::{assert_endpoint_responses, assert_response, enum_values, get_operation, query_schema};
 
 /// 漲跌幅／成交量排行的 OpenAPI 契約（movers 計畫 §4）。
 ///
@@ -199,5 +199,39 @@ fn openapi_industries_schema_pins_field_names() {
         "top_loser",
     ] {
         assert!(item[field].to_string().contains("null"), "{field}");
+    }
+}
+
+/// 公開申購清單：回應、錯誤與欄位固定。
+#[test]
+fn public_offerings_contract() {
+    let document = serde_json::to_value(ApiDoc::openapi()).unwrap();
+    let operation = get_operation(&document, "/api/v1/market/public-offerings");
+    assert_response(operation, "200", "PublicOfferingsResponse");
+    for status in ["401", "422", "503"] {
+        assert_response(operation, status, "ErrorBody");
+    }
+    let schemas = &document["components"]["schemas"];
+    assert_eq!(
+        schemas["PublicOfferingStatusValue"]["enum"],
+        serde_json::json!(["upcoming", "open", "awaiting_draw", "drawn"])
+    );
+    let item = schemas["PublicOfferingItem"]["properties"]
+        .as_object()
+        .unwrap();
+    for field in [
+        "stock_symbol",
+        "status",
+        "offering_price",
+        "reference_price",
+        "premium_percent",
+        "expected_profit",
+        "payment_date",
+        "refund_date",
+        "issue_date",
+        "lead_underwriter",
+        "winning_rate",
+    ] {
+        assert!(item.contains_key(field), "PublicOfferingItem.{field}");
     }
 }

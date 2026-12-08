@@ -132,6 +132,10 @@ pub(crate) fn router() -> Router {
             axum::routing::get(handlers::dividend_calendar),
         )
         .route(
+            "/market/public-offerings",
+            axum::routing::get(handlers::public_offerings),
+        )
+        .route(
             "/market/qfii-holding-ranking",
             axum::routing::get(handlers::qfii_holding_ranking),
         )

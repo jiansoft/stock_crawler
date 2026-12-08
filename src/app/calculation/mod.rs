@@ -18,6 +18,8 @@ pub mod forward_return;
 pub mod money_history;
 /// 收盤後寫入每日股價淨值比歷史分位（`daily_pb_percentile`：近 5 年百分位）。
 pub mod pb_percentile;
+/// 公開申購清單：申購狀態、參考市價、溢價差、扣款日與還款日
+pub mod public_offering;
 /// 收盤後寫入每日相對強度（`daily_relative_strength`）。
 pub mod relative_strength;
 /// 收盤後寫入每日風險指標（`daily_risk_metric`：年化波動度與 beta）。

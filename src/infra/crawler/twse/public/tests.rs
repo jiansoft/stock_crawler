@@ -90,6 +90,59 @@ fn map_public_items_maps_rows_and_skips_short_rows() {
     );
 }
 
+/// 18 欄的現行格式：主辦券商、申購股數、合格件數與中籤率；抽籤前合格件數與中籤率為 0 → None。
+#[test]
+fn map_public_items_reads_underwriter_and_drawing_results() {
+    let row = |qualified: &str, rate: &str, actual_price: &str| -> Vec<String> {
+        [
+            "1",
+            "115/12/14",
+            "宏偉",
+            "4565",
+            "初上櫃",
+            "115/12/08",
+            "115/12/10",
+            "1,449,000",
+            "1,400,000",
+            "72",
+            actual_price,
+            "115/12/18",
+            "中國信託",
+            "1,000",
+            "未訂出",
+            qualified,
+            rate,
+            "",
+        ]
+        .map(str::to_string)
+        .to_vec()
+    };
+
+    let result = map_public_items(vec![
+        row("0", "0", "未訂出"),
+        row("123,456", "1.13", "72.5"),
+    ]);
+
+    let before = &result[0];
+    assert_eq!(before.lead_underwriter, "中國信託");
+    assert_eq!(before.subscription_shares, Some(1000));
+    assert_eq!(
+        before.underwriting_shares,
+        Some(1_400_000),
+        "優先取實際承銷股數"
+    );
+    assert_eq!(before.qualified_applications, None);
+    assert_eq!(before.winning_rate, None);
+    assert!(!before.offering_price_final, "實際承銷價未訂出");
+    assert_eq!(before.offering_price, Some(dec!(72)));
+
+    let after = &result[1];
+    assert_eq!(after.qualified_applications, Some(123_456));
+    assert_eq!(after.winning_rate, Some(dec!(1.13)));
+    assert!(after.offering_price_final);
+    assert_eq!(after.offering_price, Some(dec!(72.5)));
+}
+
 /// 以本機 mock server 取代證交所，驗證整次抓取失敗時的重試行為。
 mod retry {
     use wiremock::matchers::{method, path};

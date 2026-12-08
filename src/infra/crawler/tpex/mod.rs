@@ -2,6 +2,8 @@
 pub mod capital_reduction;
 // 三大法人買賣超與融資融券餘額
 pub mod chip;
+/// 興櫃股票的最新成交行情（公開申購的參考市價）
+pub mod emerging_quote;
 /// ETF 資訊
 pub mod etf;
 // 上櫃除權除息預告表
