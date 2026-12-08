@@ -4,6 +4,7 @@ use crate::core::util::datetime::today;
 use crate::infra::cache::SHARE;
 use jiff::ToSpan;
 use jiff::civil::Date;
+use rust_decimal_macros::dec;
 
 use super::*;
 
@@ -29,19 +30,76 @@ async fn test_execute() {
     tracing::info!("結束 execute");
 }
 
-/// 承銷價或參考價為 0 時無法計算價差；否則以參考價為分母算百分比。
+/// 承銷價或參考價為 0 時無法計算價差；否則以承銷價為分母算百分比（與券商申購頁相同）。
 #[test]
 fn calculate_price_change_handles_missing_prices() {
     assert_eq!(calculate_price_change(Decimal::ZERO, dec!(60)), " - ");
     assert_eq!(calculate_price_change(dec!(50), Decimal::ZERO), " - ");
     assert_eq!(
         calculate_price_change(dec!(50), dec!(60)),
-        "價差︰10 (16.67%) "
+        "價差︰10 (20.00%) "
     );
     assert_eq!(
         calculate_price_change(dec!(60), dec!(50)),
-        "價差︰-10 (-20.00%) "
+        "價差︰-10 (-16.67%) "
     );
+    assert_eq!(
+        calculate_price_change(dec!(72), dec!(96.5)),
+        "價差︰24.5 (34.03%) ",
+        "宏偉 2026-12-08：券商申購頁顯示 34.03%"
+    );
+}
+
+/// 興櫃參考價：第一次需要時抓一次，之後直接查表；讀不到時為 None。
+mod emerging {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::*;
+    use crate::core::util::http::mock_origin::with_origins;
+
+    #[tokio::test]
+    async fn emerging_price_fetches_once_and_caches() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/openapi/v1/tpex_esb_latest_statistics"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                {"SecuritiesCompanyCode": "4565", "LatestPrice": "96.5"}
+            ])))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let uri = server.uri();
+        let origins = [("https://www.tpex.org.tw", uri.as_str())];
+
+        let mut cache = None;
+        let first = with_origins(&origins, emerging_price(&mut cache, "4565")).await;
+        let second = with_origins(&origins, emerging_price(&mut cache, "9999")).await;
+
+        assert_eq!(first, Some(dec!(96.5)));
+        assert_eq!(second, None, "不在興櫃清單的股票沒有參考價，也不重抓");
+    }
+
+    #[tokio::test]
+    async fn emerging_price_is_none_when_tpex_fails() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+        let uri = server.uri();
+        let origins = [("https://www.tpex.org.tw", uri.as_str())];
+
+        let mut cache = None;
+        let price = with_origins(&origins, emerging_price(&mut cache, "4565")).await;
+
+        assert_eq!(price, None);
+        assert_eq!(
+            cache,
+            Some(HashMap::new()),
+            "失敗後記成空表，同一次提醒不再重抓"
+        );
+    }
 }
 
 /// 以本機 mock server 取代證交所公開申購公告（G15），驗證提醒流程（G17）。
@@ -133,8 +191,19 @@ mod mock_sources {
             .mount(&server)
             .await;
 
+        // 假代號不在資料庫，參考價會改查興櫃行情；回空清單，不連到真正的櫃買中心。
+        let tpex = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([])))
+            .mount(&tpex)
+            .await;
+
         let uri = server.uri();
-        let origins = [("https://www.twse.com.tw", uri.as_str())];
+        let tpex_uri = tpex.uri();
+        let origins = [
+            ("https://www.twse.com.tw", uri.as_str()),
+            ("https://www.tpex.org.tw", tpex_uri.as_str()),
+        ];
         let first = with_origins(&origins, execute()).await;
         let open_flagged = CLIENT.get_bool(&format!("Public:{OPEN}")).await;
         let closed_flagged = CLIENT.get_bool(&format!("Public:{CLOSED}")).await;

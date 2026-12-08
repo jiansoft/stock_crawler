@@ -48,6 +48,7 @@ mod portfolio_history;
 mod portfolio_rebalance;
 mod portfolio_target_revisions;
 mod portfolio_targets;
+mod public_offering;
 mod relative_strength;
 mod relative_strength_history;
 mod screen_backtest;
@@ -120,6 +121,7 @@ pub(super) use portfolio_targets::{
     __path_get_portfolio_targets, __path_put_portfolio_targets, get_portfolio_targets,
     put_portfolio_targets,
 };
+pub(super) use public_offering::{__path_public_offerings, public_offerings};
 pub(super) use relative_strength::{__path_relative_strength, relative_strength};
 pub(super) use relative_strength_history::{
     __path_relative_strength_history, relative_strength_history,

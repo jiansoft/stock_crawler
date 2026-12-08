@@ -38,8 +38,21 @@ pub struct Public {
     pub drawing_date: Option<Date>,
     /// 承銷價
     pub offering_price: Option<Decimal>,
-    /// 撥券日期
+    /// 承銷價是否已定案：取自「實際承銷價」時為 `true`；
+    /// 申購期間實際承銷價多為「未訂出」，改取暫定的「承銷價」時為 `false`。
+    pub offering_price_final: bool,
+    /// 撥券日期（上市、上櫃日期，即匯入集保日）
     pub issue_date: Option<Date>,
+    /// 承銷股數；優先取「實際承銷股數」，無法解析時改取「承銷股數」。
+    pub underwriting_shares: Option<i64>,
+    /// 主辦券商。
+    pub lead_underwriter: String,
+    /// 每件申購股數。
+    pub subscription_shares: Option<i64>,
+    /// 總合格件數；抽籤前為 0，整理時轉成 `None`。
+    pub qualified_applications: Option<i64>,
+    /// 中籤率（%）；抽籤前為 0，整理時轉成 `None`。
+    pub winning_rate: Option<Decimal>,
 }
 
 impl Keyable for Public {
@@ -63,7 +76,13 @@ impl Public {
             offering_end_date: Default::default(),
             drawing_date: Default::default(),
             offering_price: Default::default(),
+            offering_price_final: false,
             issue_date: Default::default(),
+            underwriting_shares: Default::default(),
+            lead_underwriter: Default::default(),
+            subscription_shares: Default::default(),
+            qualified_applications: Default::default(),
+            winning_rate: Default::default(),
         }
     }
 }
@@ -88,6 +107,17 @@ const RETRY_DELAYS: [Duration; 3] = [
 ///
 /// 重試用盡後，HTTP 請求或 JSON 解析仍失敗時回傳最後一次的錯誤。
 pub async fn visit() -> Result<Vec<Public>> {
+    visit_with_retry(&RETRY_DELAYS).await
+}
+
+/// 抓取近期公開申購資料；整次抓取失敗時依 `delays` 逐一等待後重抓。
+///
+/// 排程提醒用 [`visit`]（約 2 分鐘的重試）；資料 API 有 8 秒的請求上限，傳空的 `delays` 不重試。
+///
+/// # Errors
+///
+/// 第一次請求與所有重試都失敗，或 JSON 解析失敗時回傳最後一次的錯誤。
+pub async fn visit_with_retry(delays: &[Duration]) -> Result<Vec<Public>> {
     let now = TaipeiDateTime::now();
     let date = now + 5.days();
     let url = format!(
@@ -96,7 +126,7 @@ pub async fn visit() -> Result<Vec<Public>> {
         year = date.year(),
         time = now.timestamp().as_millisecond()
     );
-    let res = fetch_with_retry(&url, &RETRY_DELAYS).await?;
+    let res = fetch_with_retry(&url, delays).await?;
     let mut result: Vec<Public> = Vec::with_capacity(2048);
     let stat = match res.stat {
         None => {
@@ -146,7 +176,8 @@ async fn fetch_with_retry(url: &str, delays: &[Duration]) -> Result<PublicFormRe
 /// 這是一個「純函式」——輸入只有已反序列化的資料列，不做任何網路 I/O，
 /// 可直接用組好的資料驗證（見下方測試）。民國日期（`115/07/21`）
 /// 在這裡轉成西元 `Date`；承銷價優先取「實際承銷價」，無法解析（如 `未訂出`）時改取「承銷價」，
-/// 兩者都無法解析（如 `-`）時為 `None`。
+/// 兩者都無法解析（如 `-`）時為 `None`。第 12 欄以後（主辦券商、申購股數、合格件數、中籤率）
+/// 舊格式沒有時為空值。
 fn map_public_items(data: Vec<Vec<String>>) -> Vec<Public> {
     let mut result: Vec<Public> = Vec::with_capacity(data.len());
 
@@ -173,14 +204,33 @@ fn map_public_items(data: Vec<Vec<String>>) -> Vec<Public> {
         p.offering_end_date = util::datetime::parse_taiwan_date(&item[6]);
         p.issue_date = util::datetime::parse_taiwan_date(&item[11]);
         // 申購期間「實際承銷價」多為「未訂出」，此時改用「承銷價」，否則通知會顯示承銷價 0。
-        p.offering_price = util::text::parse_decimal(&item[10], None)
-            .or_else(|_| util::text::parse_decimal(&item[9], None))
-            .ok();
+        let final_price = util::text::parse_decimal(&item[10], None).ok();
+        p.offering_price_final = final_price.is_some();
+        p.offering_price = final_price.or_else(|| util::text::parse_decimal(&item[9], None).ok());
+        p.underwriting_shares = parse_count(&item[8]).or_else(|| parse_count(&item[7]));
+        p.lead_underwriter = item
+            .get(12)
+            .map_or_else(String::new, |s| s.trim().to_string());
+        p.subscription_shares = item.get(13).and_then(|s| parse_count(s));
+        // 抽籤前合格件數與中籤率都是 0，與「真的 0」無法區分，一律視為尚未公布。
+        p.qualified_applications = item
+            .get(15)
+            .and_then(|s| parse_count(s))
+            .filter(|count| *count > 0);
+        p.winning_rate = item
+            .get(16)
+            .and_then(|s| util::text::parse_decimal(s, None).ok())
+            .filter(|rate| !rate.is_zero());
 
         result.push(p);
     }
 
     result
+}
+
+/// 解析含千分位的股數、件數；`-`、空字串等無法解析時為 `None`。
+fn parse_count(text: &str) -> Option<i64> {
+    util::text::parse_i64(text.trim(), Some(vec![','])).ok()
 }
 
 #[cfg(test)]

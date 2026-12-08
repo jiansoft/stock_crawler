@@ -36,6 +36,7 @@ mod portfolio_etf_exposure;
 mod portfolio_history;
 mod portfolio_rebalance;
 mod portfolio_target_revision;
+mod public_offering;
 mod relative_strength;
 mod screen_backtest;
 mod screening;
@@ -162,6 +163,9 @@ pub(super) use portfolio_rebalance::{
 pub(super) use portfolio_target_revision::{
     PortfolioTargetRevisionDto, PortfolioTargetRevisionsQueryParams,
     PortfolioTargetRevisionsResponse, RestorePortfolioTargetRevisionRequest,
+};
+pub(super) use public_offering::{
+    PublicOfferingItem, PublicOfferingStatusValue, PublicOfferingsParams, PublicOfferingsResponse,
 };
 pub(super) use relative_strength::{
     IndustryLeader, IndustryStrengthItem, IndustryStrengthParams, IndustryStrengthResponse,
