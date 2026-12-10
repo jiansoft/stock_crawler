@@ -145,6 +145,85 @@ async fn get_bytes_with_limit_returns_body_or_status_error() {
     assert!(err.to_string().contains("502"), "{err}");
 }
 
+/// 依序回應每個連線：`cut_first` 筆連線的 body 只傳一半就斷線，之後都完整回應 `body`。
+/// 回傳網址與已接受的連線數。
+async fn spawn_cut_body_server(
+    cut_first: usize,
+    body: &'static str,
+) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind local listener");
+    let addr = listener.local_addr().expect("local addr");
+    let accepted = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&accepted);
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let index = counter.fetch_add(1, Ordering::SeqCst);
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf).await;
+            let head = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                body.len()
+            );
+            let sent = if index < cut_first {
+                &body[..body.len() / 2]
+            } else {
+                body
+            };
+            let _ = stream.write_all(format!("{head}{sent}").as_bytes()).await;
+            let _ = stream.shutdown().await;
+        }
+    });
+    (format!("http://{addr}/api"), accepted)
+}
+
+/// 標頭收到後 body 讀到一半斷線（2026-11-30 TWSE MI_INDEX 逾時的情形）會重送整個請求。
+#[tokio::test]
+async fn get_json_retries_when_body_is_cut() {
+    use std::sync::atomic::Ordering;
+
+    let (url, accepted) = spawn_cut_body_server(1, r#"{"stat":"OK","rows":[1,2,3]}"#).await;
+    let value = get_json::<serde_json::Value>(&url)
+        .await
+        .expect("第二次完整回應應成功");
+    assert_eq!(value["rows"], serde_json::json!([1, 2, 3]));
+    assert_eq!(accepted.load(Ordering::SeqCst), 2, "第一次斷線後應重送一次");
+}
+
+/// body 超過上限不是傳輸錯誤，重送也一樣，只請求一次。
+#[tokio::test]
+async fn get_json_does_not_retry_oversized_body() {
+    use std::sync::atomic::Ordering;
+
+    let (url, accepted) = spawn_cut_body_server(0, r#"{"stat":"OK"}"#).await;
+    let err = get_json_with_limit::<serde_json::Value>(&url, 4)
+        .await
+        .expect_err("超過上限應失敗");
+    assert!(err.to_string().contains("too large"), "{err}");
+    assert_eq!(accepted.load(Ordering::SeqCst), 1, "超過上限不應重送");
+}
+
+/// 快速失敗模式由呼叫端換來源，body 斷線也不重送。
+#[tokio::test]
+async fn get_json_fail_fast_does_not_retry_cut_body() {
+    use std::sync::atomic::Ordering;
+
+    let (url, accepted) = spawn_cut_body_server(1, r#"{"stat":"OK","rows":[1,2,3]}"#).await;
+    let err = fail_fast(get_json::<serde_json::Value>(&url))
+        .await
+        .expect_err("快速失敗模式應直接回錯誤");
+    assert!(
+        err.to_string().starts_with("Error reading response body"),
+        "{err}"
+    );
+    assert_eq!(accepted.load(Ordering::SeqCst), 1, "快速失敗模式不應重送");
+}
+
 /// 手動驗證正式站可連線；失敗必須讓測試失敗，而不是只記錄日誌。
 #[tokio::test]
 #[ignore = "需要外部網路"]

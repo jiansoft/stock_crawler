@@ -161,10 +161,8 @@ pub async fn get_json_with_limit<RES: DeserializeOwned>(
     url: &str,
     max_body_bytes: usize,
 ) -> Result<RES> {
-    let res = get_response(url, None).await?;
-    let status = res.status();
-    // 以「串流 + 大小上限」讀取 body，取代無上限的 res.bytes()。
-    let res_body = read_limited_body(res, url, max_body_bytes).await?;
+    // 以「串流 + 大小上限」讀取 body，取代無上限的 res.bytes()；讀到一半中斷時重送整個請求。
+    let (status, res_body) = get_body(url, max_body_bytes).await?;
     let res_body_preview = String::from_utf8_lossy(res_body.as_ref());
     let safe_url = redact_url(url);
 
@@ -186,6 +184,46 @@ pub async fn get_json_with_limit<RES: DeserializeOwned>(
             util::text::log_snippet(&res_body_preview, 200)
         )
     })
+}
+
+/// 讀取 body 時傳輸中斷，最多嘗試的次數（含第一次）。
+const MAX_BODY_ATTEMPTS: u32 = 3;
+
+/// GET `url` 並讀取不超過 `max_body_bytes` 的 body，回傳狀態碼與 body。
+///
+/// [`send()`] 的網路重試只涵蓋「收到回應標頭之前」的失敗；標頭到了、讀 body 時才逾時或斷線會直接失敗。
+/// 2026-11-30 15:00 TWSE `MI_INDEX` 的標頭 10 秒才到、body 讀到 15 秒逾時，收盤匯總因此中止，
+/// 市值通知延到 17:00 完整性檢查才補發。這裡在 body 讀取發生傳輸錯誤時重送整個請求，
+/// 最多 [`MAX_BODY_ATTEMPTS`] 次，間隔 1、2 秒；body 超過上限不重試，快速失敗模式（[`fail_fast`]）
+/// 交給呼叫端換來源，也不重試。
+async fn get_body(url: &str, max_body_bytes: usize) -> Result<(reqwest::StatusCode, Vec<u8>)> {
+    let mut attempt = 0u32;
+    loop {
+        attempt += 1;
+        let res = get_response(url, None).await?;
+        let status = res.status();
+        match read_limited_body(res, url, max_body_bytes).await {
+            Ok(body) => return Ok((status, body)),
+            Err(why)
+                if attempt < MAX_BODY_ATTEMPTS
+                    && !send::is_fail_fast()
+                    && is_body_transport_error(&why) =>
+            {
+                // reqwest 的錯誤文字含完整網址，先遮罩再記錄。
+                let error = redact_secrets(&format!("{why:#}"));
+                tracing::warn!(url = %redact_url(url), attempt, error = %error, "http.body_retry");
+                tokio::time::sleep(Duration::from_secs(u64::from(attempt))).await;
+            }
+            Err(why) => return Err(why),
+        }
+    }
+}
+
+/// body 讀取失敗是否為傳輸錯誤（逾時、連線中斷）：錯誤鏈裡有 `reqwest::Error` 才算；
+/// 超過大小上限是 [`read_limited_body`] 自己回報的錯誤，重送也一樣，不算。
+fn is_body_transport_error(err: &anyhow::Error) -> bool {
+    err.chain()
+        .any(|cause| cause.downcast_ref::<reqwest::Error>().is_some())
 }
 
 /// 以單次逾時 `timeout`（取代用戶端預設的 15 秒）GET `url`，回傳不超過 `max_body_bytes` 的 2xx body。
