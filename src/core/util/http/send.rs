@@ -67,7 +67,7 @@ pub async fn summarized<F: Future>(fut: F) -> F::Output {
 }
 
 /// 目前是否處於快速失敗模式。
-fn is_fail_fast() -> bool {
+pub(super) fn is_fail_fast() -> bool {
     FAIL_FAST.try_with(|_| ()).is_ok()
 }
 
