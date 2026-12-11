@@ -47,17 +47,31 @@ pub struct CagrCalculationSummary {
 /// 進來的股利不會反映到當日結果。
 pub async fn execute_scheduled() -> Result<()> {
     let summary = execute(None).await?;
-    match summary.date {
-        Some(date) => tracing::info!(
-            date = %date,
-            universe = summary.universe,
-            periods_calculated = summary.periods_calculated,
-            periods_skipped = summary.periods_skipped,
-            rows_written = summary.rows_written,
-            anomaly_symbols = summary.anomaly_symbols,
-            "每日 CAGR 計算完成"
-        ),
-        None => tracing::warn!("每日 CAGR 計算未產生任何結果（無可用交易日或母體為空）"),
+    let Some(date) = summary.date else {
+        tracing::warn!("每日 CAGR 計算未產生任何結果（無可用交易日或母體為空）");
+        return Ok(());
+    };
+    tracing::info!(
+        date = %date,
+        universe = summary.universe,
+        periods_calculated = summary.periods_calculated,
+        periods_skipped = summary.periods_skipped,
+        rows_written = summary.rows_written,
+        anomaly_symbols = summary.anomaly_symbols,
+        "每日 CAGR 計算完成"
+    );
+    fill_missing_days(date - FILL_MISSING_DAYS.days(), date).await
+}
+
+/// 每日排程順便補缺的日曆天數：排程那天失敗（例如資料庫停機）時，平常不會再算那個交易日。
+const FILL_MISSING_DAYS: i64 = 14;
+
+/// 補算 `from`（含）～`until`（不含）之間有日線、卻沒有 CAGR 的交易日。
+async fn fill_missing_days(from: Date, until: Date) -> Result<()> {
+    let repository = crate::infra::database::repository::performance::PgCagrRepository::new();
+    for date in repository.fetch_dates_without_cagr(from, until).await? {
+        let summary = execute(Some(date)).await?;
+        tracing::info!(%date, rows_written = summary.rows_written, "補算缺少的 CAGR 完成");
     }
     Ok(())
 }

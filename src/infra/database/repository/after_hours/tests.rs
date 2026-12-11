@@ -4,7 +4,7 @@ use super::*;
 use crate::core::util::datetime::ymd;
 use jiff_sqlx::ToSqlx;
 
-/// 每天的指數、籌碼與外資持股筆數依傳入的日期順序回傳，沒有資料的日子為 0。
+/// 每天的指數、籌碼、外資持股與主力進出筆數依傳入的日期順序回傳，沒有資料的日子為 0。
 #[tokio::test]
 #[cfg_attr(
     not(feature = "integration-tests"),
@@ -23,6 +23,7 @@ async fn count_after_hours_per_date() {
         for sql in [
             "DELETE FROM chip_daily WHERE stock_symbol = ANY($1)",
             "DELETE FROM qfii_history WHERE stock_symbol = ANY($1)",
+            "DELETE FROM broker_flow WHERE stock_symbol = ANY($1)",
         ] {
             sqlx::query(sql)
                 .bind(&symbols[..])
@@ -57,6 +58,11 @@ async fn count_after_hours_per_date() {
         .execute(pool)
         .await
         .expect("種入外資持股");
+    sqlx::query(r#"INSERT INTO broker_flow ("date", stock_symbol) VALUES ($1, '79979QA')"#)
+        .bind(day(1).to_sqlx())
+        .execute(pool)
+        .await
+        .expect("種入主力進出");
 
     let counts = PgQuoteRepository::new()
         .count_after_hours(&[day(3), day(2), day(1)])
@@ -75,12 +81,14 @@ async fn count_after_hours_per_date() {
                 index: 0,
                 chip: 1,
                 foreign_holding: 1,
+                broker_flow: 0,
             },
             AfterHoursCounts {
                 date: day(1),
                 index: 1,
                 chip: 2,
                 foreign_holding: 0,
+                broker_flow: 1,
             },
         ]
     );
