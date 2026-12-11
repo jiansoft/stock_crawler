@@ -181,3 +181,64 @@ async fn load_taiex_reads_lookback() {
     );
     assert!(load_taiex(&Fake, None).await.expect("讀取成功").is_empty());
 }
+
+/// 由新到舊的收盤，最新一天為 `day(0)`。
+fn drawdown_series(closes: &[f64]) -> Vec<(Date, f64)> {
+    closes
+        .iter()
+        .enumerate()
+        .map(|(offset, close)| (day(0) - (offset as i64).days(), *close))
+        .collect()
+}
+
+/// 回檔第一次達 10／15／20% 才算；同一級不重複，反彈後再跌回同一級也不算。
+#[test]
+fn drawdown_change_reports_each_level_once() {
+    let change = |closes: &[f64]| drawdown_change(&drawdown_series(closes));
+    assert_eq!(change(&[]), None);
+    assert_eq!(change(&[100.0]), None, "沒有之前的資料");
+    assert_eq!(change(&[90.1, 100.0]), None, "未達 10%");
+    assert_eq!(
+        change(&[90.0, 95.0, 100.0]),
+        Some(DrawdownChange::Deeper {
+            level: 10,
+            drawdown_percent: (1.0 - 90.0 / 100.0) * 100.0,
+            high: 100.0,
+            high_date: day(0) - 2.days(),
+        })
+    );
+    assert_eq!(change(&[89.0, 90.0, 100.0]), None, "仍在 10% 這一級");
+    assert_eq!(
+        change(&[89.0, 95.0, 88.0, 100.0]),
+        None,
+        "反彈後再跌回同一級"
+    );
+    assert!(matches!(
+        change(&[79.0, 89.0, 100.0]),
+        Some(DrawdownChange::Deeper { level: 20, .. })
+    ));
+}
+
+/// 回檔曾達 10% 後收復高點才算收復；小幅震盪後創新高不算。同值高點以最近一次起算。
+#[test]
+fn drawdown_change_reports_recovery() {
+    let change = |closes: &[f64]| drawdown_change(&drawdown_series(closes));
+    assert_eq!(
+        change(&[101.0, 75.0, 90.0, 100.0]),
+        Some(DrawdownChange::Recovered {
+            high: 100.0,
+            high_date: day(0) - 3.days(),
+            deepest_percent: 25.0,
+        })
+    );
+    assert_eq!(change(&[101.0, 95.0, 100.0]), None);
+    assert_eq!(change(&[101.0, 100.0, 75.0, 100.0]), None, "昨天已收復");
+}
+
+/// 只看之前 52 週：更早的高點不算。
+#[test]
+fn drawdown_change_ignores_highs_before_52_weeks() {
+    let mut closes = vec![100.0; WEEKS_52_DAYS + 1];
+    closes.push(200.0);
+    assert_eq!(drawdown_change(&drawdown_series(&closes)), None);
+}

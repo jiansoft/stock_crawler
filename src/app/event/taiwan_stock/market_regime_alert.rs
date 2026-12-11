@@ -1,7 +1,8 @@
 //! # 大盤趨勢變化通知
 //!
 //! 每個交易日 15:30（15:00 收盤事件寫入加權指數之後）檢查加權指數當天是否站上或跌破
-//! [`ALERT_MA_DAYS`] 日均線、均線排列是否改變（見 [`regime`]），以及上市櫃站上 60 日均線的
+//! [`ALERT_MA_DAYS`] 日均線、均線排列是否改變（見 [`regime`]）、自 52 週高點的回檔是否第一次達
+//! 10／15／20%…或收復高點（[`regime::drawdown_change`]），以及上市櫃站上 60 日均線的
 //! 股票比例是否跨過 [`ALERT_BREADTH_PERCENT`]（見 [`breadth`]），有變化才發 Telegram；發送時一併
 //! 附上當天的市場廣度與估值水位（[`valuation::level`]；官方本益比 17:30 才補齊，通知裡的估值多半是前一個
 //! 交易日，行內標出日期）。最新一筆加權指數不是今天（休市或尚未寫入）就不發；市場廣度或估值讀取失敗、
@@ -20,7 +21,7 @@ use crate::{
     core::{alert, util::text},
     domain::market_index::{
         breadth::{self, BreadthDay, BreadthQuery},
-        regime::{self, IndexCloseQuery, MarketRegime},
+        regime::{self, DrawdownChange, IndexCloseQuery, MarketRegime},
         valuation::{self, MarketValuationRepository, ValuationLevel},
     },
     infra::database::repository::{
@@ -89,7 +90,7 @@ async fn run(
 }
 
 /// 由新到舊的收盤與市場廣度組出訊息：最新一天穿越 [`ALERT_MA_DAYS`] 日均線、排列和前一天不同、
-/// 或站上 60 日均線的比例跨過 [`ALERT_BREADTH_PERCENT`]；都沒有時回 `None`。`breadth` 為今天與
+/// 回檔幅度進到更深一級（或收復高點）、或站上 60 日均線的比例跨過 [`ALERT_BREADTH_PERCENT`]；都沒有時回 `None`。`breadth` 為今天與
 /// 前一個交易日的統計（由新到舊），沒有時不看廣度；`valuation` 只附在訊息裡，不影響是否發送。
 fn build_message(
     points: &[(Date, f64)],
@@ -109,7 +110,8 @@ fn build_message(
     let breadth_crossed = breadth.is_some_and(|(now, before)| {
         (now >= ALERT_BREADTH_PERCENT) != (before >= ALERT_BREADTH_PERCENT)
     });
-    if crosses.is_empty() && alignment_change.is_none() && !breadth_crossed {
+    let drawdown = regime::drawdown_change(points);
+    if crosses.is_empty() && alignment_change.is_none() && !breadth_crossed && drawdown.is_none() {
         return None;
     }
 
@@ -120,6 +122,7 @@ fn build_message(
             .change_percent
             .map_or_else(|| "—".to_owned(), |value| format!("{value:+.2}%"))
     )];
+    lines.extend(drawdown.as_ref().map(drawdown_line));
     for cross in &crosses {
         lines.extend(cross_line(
             &today,
@@ -162,6 +165,29 @@ fn build_message(
         text::escape_markdown_v2("＊只描述價格與均線的位置，不代表後續走勢")
     );
     Some(message)
+}
+
+/// 回檔幅度的一行。
+fn drawdown_line(change: &DrawdownChange) -> String {
+    match change {
+        DrawdownChange::Deeper {
+            level,
+            drawdown_percent,
+            high,
+            high_date,
+        } => format!(
+            "• 自 52 週高點 {high:.2}（{}）回檔 {drawdown_percent:.2}%，首次達 {level}%",
+            high_date.strftime("%m-%d")
+        ),
+        DrawdownChange::Recovered {
+            high,
+            high_date,
+            deepest_percent,
+        } => format!(
+            "• 收復 52 週高點 {high:.2}（{}），這段最深回檔 {deepest_percent:.2}%",
+            high_date.strftime("%m-%d")
+        ),
+    }
 }
 
 /// 今天與前一個交易日站上 60 日均線的股票比例（%）；任一天沒有統計為 `None`。
