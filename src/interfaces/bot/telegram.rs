@@ -94,8 +94,8 @@ impl Telegram {
     ///
     /// 失敗時依序嘗試兩種補救：
     ///
-    /// 1. 撞上 429 頻率限制——依 Telegram 回報的 `retry_after` 等滿後原樣重送一次。
-    ///    此時不做純文字降級：訊息本身沒問題，降級只會再撞一次限制。
+    /// 1. 撞上 429 頻率限制——暫停該聊天室到 Telegram 回報的 `retry_after`，再原樣重送一次
+    ///    （在 [`Self::send_message`]，每位接收者各自處理）。
     /// 2. 其他失敗（多半是 MarkdownV2 解析錯誤的 400）——移除跳脫用的反斜線，
     ///    改以純文字重送，讓使用者至少看得到內容。
     ///
@@ -106,19 +106,8 @@ impl Telegram {
 
     /// 與 [`Self::send`] 相同的補救流程，但送給指定的聊天室（依訂閱分送的收件者，7.6）。
     pub async fn send_to(&self, recipients: &[i64], message: &str) -> Result<SendMessageResponse> {
-        match self.broadcast(recipients, message, MARKDOWN_V2).await {
-            Ok(resp) => return Ok(resp),
-            Err(Some(retry_after)) => {
-                // 多等一秒：retry_after 是「還要等幾秒」的下限而非精確值。
-                let wait = Duration::from_secs(retry_after + 1);
-                tracing::warn!("Telegram 觸發頻率限制，{wait:?} 後重送");
-                tokio::time::sleep(wait).await;
-
-                if let Ok(resp) = self.broadcast(recipients, message, MARKDOWN_V2).await {
-                    return Ok(resp);
-                }
-            }
-            Err(None) => {}
+        if let Some(resp) = self.broadcast(recipients, message, MARKDOWN_V2).await {
+            return Ok(resp);
         }
 
         tracing::warn!(
@@ -129,7 +118,7 @@ impl Telegram {
         let clean_msg = message.replace('\\', "");
         self.broadcast(recipients, &clean_msg, PLAIN_TEXT)
             .await
-            .map_err(|_| {
+            .ok_or_else(|| {
                 anyhow!("Failed to send message to any recipient even after plain-text fallback")
             })
     }
@@ -141,19 +130,14 @@ impl Telegram {
     /// 送出是序列的而非 `join_all` 併發：每則都要先取得行程內佇列
     /// 的許可，併發也只是全部塞在鎖上排隊，徒增同時打 API 的機會。
     ///
-    /// # 回傳
-    ///
-    /// * `Ok(resp)` —— 至少一位接收者送達。
-    /// * `Err(Some(secs))` —— 全部失敗，且其中有 429；`secs` 為觀察到最長的等待秒數。
-    /// * `Err(None)` —— 全部失敗且與頻率限制無關。
+    /// 全部接收者都失敗時回傳 `None`。
     async fn broadcast(
         &self,
         recipients: &[i64],
         message: &str,
         parse_mode: &str,
-    ) -> std::result::Result<SendMessageResponse, Option<u64>> {
+    ) -> Option<SendMessageResponse> {
         let mut first_ok: Option<SendMessageResponse> = None;
-        let mut retry_after: Option<u64> = None;
 
         for &id in recipients {
             let mut req = SendMessageRequest::new(id, message);
@@ -166,16 +150,6 @@ impl Telegram {
                     }
                 }
                 Ok(resp) => {
-                    if resp.error_code == Some(429) {
-                        // 沒帶 retry_after 時保守地等一秒再說。
-                        let secs = resp
-                            .parameters
-                            .as_ref()
-                            .and_then(|p| p.retry_after)
-                            .unwrap_or(1);
-                        retry_after = Some(retry_after.map_or(secs, |current| current.max(secs)));
-                    }
-
                     let error_code = resp
                         .error_code
                         .map(|code| code.to_string())
@@ -189,7 +163,7 @@ impl Telegram {
             }
         }
 
-        first_ok.ok_or(retry_after)
+        first_ok
     }
 
     /// 單一聊天室的可追蹤發送，保留 API 錯誤碼，失效管道不再嘗試純文字重送。
@@ -198,28 +172,12 @@ impl Telegram {
         chat_id: i64,
         message: &str,
     ) -> Result<(), crate::core::alert::SendFailure> {
-        let mut response = self
+        let response = self
             .send_message(SendMessageRequest::new(chat_id, message))
             .await
             .ok();
         if response.as_ref().is_some_and(|r| r.ok) {
             return Ok(());
-        }
-        if response.as_ref().is_some_and(|r| r.error_code == Some(429)) {
-            let seconds = response
-                .as_ref()
-                .and_then(|r| r.parameters.as_ref())
-                .and_then(|p| p.retry_after)
-                .unwrap_or(1)
-                .saturating_add(1);
-            tokio::time::sleep(Duration::from_secs(seconds)).await;
-            response = self
-                .send_message(SendMessageRequest::new(chat_id, message))
-                .await
-                .ok();
-            if response.as_ref().is_some_and(|r| r.ok) {
-                return Ok(());
-            }
         }
         let failure = send_failure(response.as_ref());
         if failure.disabled_reason.is_some() {
@@ -236,26 +194,53 @@ impl Telegram {
         }
     }
 
-    /// 所有初次發送、重送與純文字降級共用同一條出站佇列。
-    fn send_message<'a>(
-        &'a self,
-        payload: SendMessageRequest<'a>,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<SendMessageResponse>> + Send + 'a>>
-    {
-        Box::pin(async move {
-            // 節流放在最底層：不論來自 broadcast 的哪一輪（首次、429 重送、
-            // 純文字降級），每一次實際的 API 呼叫都會被排進同一條佇列。
-            SEND_QUEUE.acquire(payload.chat_id).await;
-
-            http::post_use_json::<SendMessageRequest, SendMessageResponse>(
-                &self.send_message_url,
-                None,
-                Some(&payload),
-            )
-            .await
-            .map_err(|err| anyhow!("Failed to send_message because: {:?}", err))
-        })
+    /// 送出一則訊息；撞上 429 時暫停該聊天室，等滿後原樣重送一次。
+    ///
+    /// 暫停登記在共用佇列上，同一聊天室排在後面的訊息會一起等，不會在限流期間繼續送出。
+    async fn send_message(&self, payload: SendMessageRequest<'_>) -> Result<SendMessageResponse> {
+        let response = self.post_message(&payload).await?;
+        let Some(wait) = rate_limit_wait(&response) else {
+            return Ok(response);
+        };
+        tracing::warn!(
+            chat_id = payload.chat_id,
+            "Telegram 觸發頻率限制，這個聊天室暫停 {wait:?}"
+        );
+        SEND_QUEUE.pause(payload.chat_id, wait).await;
+        let response = self.post_message(&payload).await?;
+        if let Some(wait) = rate_limit_wait(&response) {
+            SEND_QUEUE.pause(payload.chat_id, wait).await;
+        }
+        Ok(response)
     }
+
+    /// 所有初次發送、重送與純文字降級共用同一條出站佇列。
+    async fn post_message(&self, payload: &SendMessageRequest<'_>) -> Result<SendMessageResponse> {
+        SEND_QUEUE.acquire(payload.chat_id).await;
+
+        http::post_use_json::<SendMessageRequest, SendMessageResponse>(
+            &self.send_message_url,
+            None,
+            Some(payload),
+        )
+        .await
+        .map_err(|err| anyhow!("Failed to send_message because: {:?}", err))
+    }
+}
+
+/// 429 回應要等多久才能再送；不是 429 時為 `None`。
+///
+/// 多等一秒：`retry_after` 是「還要等幾秒」的下限而非精確值，沒帶時當作 1 秒。
+fn rate_limit_wait(response: &SendMessageResponse) -> Option<Duration> {
+    if response.error_code != Some(429) {
+        return None;
+    }
+    let seconds = response
+        .parameters
+        .as_ref()
+        .and_then(|parameters| parameters.retry_after)
+        .unwrap_or(1);
+    Some(Duration::from_secs(seconds.saturating_add(1)))
 }
 
 /// 只擷取可安全保存的錯誤碼與停用原因，不把 HTTP URL 或通知本文帶到送達紀錄。
