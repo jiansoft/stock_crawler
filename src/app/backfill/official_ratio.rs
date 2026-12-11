@@ -130,7 +130,11 @@ pub async fn backfill_range(from: Date, to: Date) -> Result<Summary> {
 }
 
 /// 依市場呼叫對應的爬蟲。
-async fn fetch(market: Market, date: Date) -> Result<Vec<OfficialRatio>> {
+///
+/// # Errors
+///
+/// 請求失敗或回應格式不符時回傳錯誤。
+pub async fn fetch(market: Market, date: Date) -> Result<Vec<OfficialRatio>> {
     match market {
         Market::Listed => twse::valuation_ratio::visit(date).await,
         Market::Otc => tpex::valuation_ratio::visit(date).await,

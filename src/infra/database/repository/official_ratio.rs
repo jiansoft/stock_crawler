@@ -3,6 +3,8 @@
 //! 只寫 `DailyQuotes` 的 `"PriceEarningRatio"` 與 `"price-to-book_ratio"`。淨值比只填 0；
 //! 本益比依 [`PePolicy`]：上市只填 0，上櫃以官方值為準覆寫（原因見領域模組說明）。
 
+use std::collections::HashMap;
+
 use anyhow::Result;
 use async_trait::async_trait;
 use jiff::civil::Date;
@@ -137,6 +139,22 @@ impl OfficialRatioRepository for PgQuoteRepository {
             .await?
             .rows_affected())
     }
+}
+
+/// `date` 當天日線的股價淨值比（大於 0 的），供與官方值核對。
+///
+/// # Errors
+///
+/// 查詢失敗時回傳錯誤。
+pub async fn fetch_price_to_book(date: Date) -> Result<HashMap<String, Decimal>> {
+    let rows: Vec<(String, Decimal)> = sqlx::query_as(
+        r#"SELECT stock_symbol, "price-to-book_ratio" FROM "DailyQuotes"
+           WHERE "Date" = $1 AND "price-to-book_ratio" > 0"#,
+    )
+    .bind(date.to_sqlx())
+    .fetch_all(database::get_connection())
+    .await?;
+    Ok(rows.into_iter().collect())
 }
 
 #[cfg(test)]

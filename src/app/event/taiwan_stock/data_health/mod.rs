@@ -45,6 +45,7 @@ use std::fmt::Write;
 use anyhow::Result;
 
 use super::closing;
+use crate::app::backfill::official_ratio::fetch as fetch_official_ratios;
 use crate::{
     core::{alert, util::text},
     domain::{
@@ -67,6 +68,7 @@ mod db_statements;
 mod db_uptime;
 mod host_summary;
 mod http_errors;
+mod official_ratio;
 mod rules;
 mod slow_acquire;
 mod slow_queries;
@@ -202,6 +204,8 @@ async fn build(today: Date) -> Result<(String, Option<StatementStats>)> {
 
     let mut checks = evaluate(&snapshot, from, today, holidays.as_deref());
     checks.push(lagging_check(&PgFinancialReportRepository::new()).await);
+    let latest_day = trading_days_desc(&snapshot).into_iter().next();
+    checks.push(official_ratio::official_ratio_check(latest_day, fetch_official_ratios).await);
     let problems = checks
         .iter()
         .filter(|check| !check.problems.is_empty())
