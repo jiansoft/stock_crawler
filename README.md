@@ -394,7 +394,7 @@ OpenAPI 文件在 `/api-docs/openapi.json`，Swagger UI 在 `/swagger-ui`（不�
 + CANSLIM（只用於新買進）：`min_eps_yoy_percent`（換股當天已公布的最近一季單季 EPS 對去年同季成長率，去年同季 ≤ 0 不通過）、`min_annual_eps_growth_percent`（已公布的最近 4 個年度 EPS、3 個年增率取最低者；年度 EPS 隔年 4/1 起才用）、`new_high_days`（換股日往前 N 個日曆天內創過 52 週新高）；L、I、M 用 `min_rs_score`、法人連續買超與 `market_filter_ma`
 + 低波動（只用於新買進）：`max_volatility_percent`（換股當天收盤後近 240 筆日線漲跌幅的年化波動度上限，%）、`max_beta`（對加權指數 beta 上限）；指標由收盤後寫入的 `daily_risk_metric` 提供，樣本不足 200 筆不通過
 + 均值回歸（只用於新買進）：`max_bias240`（換股當天收盤相對 240 日均線的乖離率上限，%，例如 -15；年線用未還原收盤，上市未滿一年不通過），建議搭配 `min_f_score` 或 `min_roe_percent`
-+ 便宜價（只用於新買進）：`max_pb_percentile`（換股當天官方股價淨值比在自身近 5 年每日股價淨值比中的百分位上限，0 為 5 年最低；樣本不足 480 筆不通過；配股除權後官方淨值比的每股淨值要到下次財報才更新，期間百分位偏低）
++ 便宜價（只用於新買進）：`max_pb_percentile`（換股當天官方股價淨值比在自身近 5 年每日股價淨值比中的百分位上限，0 為 5 年最低；樣本不足 480 筆不通過；配股除權後到季報反映新股本之前，每股淨值先除以配股倍數再算）
 + 長期高 ROE（只用於新買進）：`min_annual_roe_percent`（年度 ROE 門檻，%）搭配 `min_roe_years`（換股當天已公布、隔年 4/1 起的年度 ROE 從最新年度往回連續達標、年度相連的年數，1～10，只設門檻為 1 年）；年度 ROE 2015 年起才完整
 + 肯尼斯費雪（只用於新買進）：`max_psr`（換股當天市值 ÷ 已公布近 12 個月營收合計上限，倍；股數同 `min_market_cap`，月營收公布規則同 `min_revenue_yoy_percent`、月份須相連）、`min_avg_net_margin_3y`（換股當天已公布（隔年 4/1 起）最近 3 個 Yahoo 年度損益表稅後淨利率平均下限，%；年度須相連，2015 年起才有）
 + 葛拉漢（只用於新買進）：`max_pe_pb_product`（換股當天官方本益比 × 股價淨值比上限，葛拉漢標準 22.5，虧損不通過）、`min_current_ratio`（換股日已公布最新一季（3 季內）Yahoo 資產負債表的流動資產 ÷ 流動負債下限，倍；公布時點同三率，金融業不通過），可搭配 `min_profit_years`
