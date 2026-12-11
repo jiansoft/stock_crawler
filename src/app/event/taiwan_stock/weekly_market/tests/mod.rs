@@ -6,6 +6,7 @@
 
 mod allocation;
 mod breakout;
+mod contribution;
 mod database;
 mod dividend;
 mod etf;

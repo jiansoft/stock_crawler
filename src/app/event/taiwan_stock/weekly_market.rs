@@ -34,6 +34,7 @@
 
 mod allocation;
 mod breakout;
+mod contribution;
 mod crossing;
 mod dividend;
 mod etf;
@@ -56,6 +57,7 @@ use anyhow::{Context, Result};
 use self::{
     allocation::{AllocationSection, allocation_sections},
     breakout::{BreakoutSection, breakout_section},
+    contribution::contribution_week,
     crossing::{CrossingSection, crossing_section},
     dividend::{HoldingFill, holding_fills},
     etf::{EtfWeekSection, etf_section},
@@ -72,6 +74,7 @@ use super::holdings;
 use crate::{
     app::{calculation::upcoming_dividends::total_shares, notify},
     core::{alert, notify_topic::Topic},
+    domain::portfolio::contribution::ContributionSummary,
     domain::{
         chip::flow::{self, ChipFlowQuery, FlowPeriod, StockFlow},
         market_index::{
@@ -183,10 +186,11 @@ pub async fn execute() -> Result<()> {
     Ok(())
 }
 
-/// 一個範圍的持股資料：普通股代號與依範圍查出的填息、下週除權息、持有 ETF 與配置偏離。
+/// 一個範圍的持股資料：普通股代號與依範圍查出的本週損益、填息、下週除權息、持有 ETF 與配置偏離。
 #[derive(Debug, Default)]
 struct HoldingData {
     symbols: BTreeSet<String>,
+    contribution: Option<ContributionSummary>,
     fills: Vec<HoldingFill>,
     etfs: Option<EtfWeekSection>,
     allocation: Vec<AllocationSection>,
@@ -218,8 +222,10 @@ async fn load_holding_data(view: &HoldingView, date: Date) -> Result<HoldingData
         });
     let target_repo = PgPortfolioTargetRepository::new();
     let allocation = allocation_sections(&target_repo, &target_repo, view, date).await;
+    let contribution = contribution_week(&PgPortfolioRepository::new(), view, date).await;
     Ok(HoldingData {
         symbols,
+        contribution,
         fills,
         etfs,
         allocation,
@@ -382,6 +388,7 @@ where
     build_holdings_message(
         data_date,
         HoldingSection {
+            contribution: data.contribution.as_ref(),
             moves: &moves,
             flows: &holding_flows,
             fills: &data.fills,
@@ -423,6 +430,7 @@ async fn run(
     let market = market_message(&week, etfs, strategy);
     let data = HoldingData {
         symbols: symbols.clone(),
+        contribution: None,
         fills: fills.to_vec(),
         etfs: etfs.cloned(),
         allocation: allocation.to_vec(),
