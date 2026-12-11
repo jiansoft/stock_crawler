@@ -69,6 +69,6 @@ static RUSTLS_CRYPTO_PROVIDER: Once = Once::new();
 /// Ensure rustls has a process-wide crypto provider before any TLS client/server is built.
 pub fn ensure_rustls_crypto_provider() {
     RUSTLS_CRYPTO_PROVIDER.call_once(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     });
 }

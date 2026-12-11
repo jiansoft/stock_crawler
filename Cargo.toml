@@ -75,7 +75,8 @@ regex = "1"
 # 壓縮僅保留 gzip/brotli：Accept-Encoding 是協商式的，站方會自動退回支援的編碼，
 # 移除 zstd 可少一個原生解壓依賴；cookies（cookie_store）未使用（全域 client 刻意 stateless）。
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "charset", "json", "form", "brotli", "gzip", "http2"] }
-rustls = { version = "0.23", features = ["ring"] }
+# ring 不支援後量子金鑰交換、0.23.48 起被標為 deprecated，統一用 aws-lc-rs（armv7 交叉編譯亦可）。
+rustls = { version = "0.23", features = ["aws_lc_rs"] }
 rustls-pki-types = { version = "1.15", features = ["alloc", "std"] }
 rust_decimal = "1.43"
 rust_decimal_macros = "1.40"
@@ -93,7 +94,7 @@ tokio = { version = "1.53", features = ["rt-multi-thread", "macros", "signal", "
 tokio-retry = "0.3"
 tokio-stream = "0.1"
 #tokio-test = "0.4"
-tonic = { version = "0.14", features = ["transport", "channel", "tls-ring", "gzip"] }
+tonic = { version = "0.14", features = ["transport", "channel", "tls-aws-lc", "gzip"] }
 moka = { version = "0.12", features = ["sync", "future"] }
 urlencoding = "2.1"
 lazy_static = "1.5"
