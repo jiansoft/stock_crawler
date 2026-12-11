@@ -1,7 +1,7 @@
 //! 加權報酬指數（`index` 表 `TAIEX_TR`）的每日更新與歷史回補。
 //!
 //! 報酬指數把成分股現金股利再投入，用來比較「含息」績效；來源是 TWSE `MFI94U`
-//! （[`twse::total_return_index`]，一次一個月，2003-01-02 起）。漲跌點數以前一個交易日的報酬指數
+//! （[`twse::total_return_index`](crate::infra::crawler::twse::total_return_index)，一次一個月，2003-01-02 起）。漲跌點數以前一個交易日的報酬指數
 //! 計算（區間第一天往資料庫找前一筆，找不到就是 0）；成交股數、金額、筆數對報酬指數沒有意義，存 0。
 
 use std::time::Duration;

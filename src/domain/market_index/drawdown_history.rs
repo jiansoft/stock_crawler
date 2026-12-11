@@ -1,7 +1,7 @@
-//! 大盤回檔的歷史參考：過去自 52 週（[`WEEKS_52_DAYS`] 個交易日）最高收盤回檔第一次達某一級之後，
+//! 大盤回檔的歷史參考：過去自 52 週（[`WEEKS_52_DAYS`](crate::domain::market_index::regime::WEEKS_52_DAYS) 個交易日）最高收盤回檔第一次達某一級之後，
 //! 指數接下來的報酬，以及同期間任意一天進場的報酬當基準。
 //!
-//! 一段回檔第一次跌破門檻算一次；回到距高點 [`REARM_PERCENT`]% 以內才重新計算，避免同一段回檔
+//! 一段回檔第一次跌破門檻算一次；回到距高點 [`REARM_PERCENT`](crate::domain::market_index::drawdown_history::REARM_PERCENT)% 以內才重新計算，避免同一段回檔
 //! 反覆跌破門檻時重複計數。報酬用指數收盤，不含息。
 
 use jiff::civil::Date;
