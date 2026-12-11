@@ -99,7 +99,10 @@ use super::{ETF_BENCHMARK, portfolio::select_holdings};
 ///   有設 `$31`／`$32` 或依兩者排序時才查；值為 0 代表虧損或沒有資料，轉成 NULL（有設門檻時不會通過、
 ///   排序時排最後）。
 /// - `filtered`／`valued`：符合流動性以外條件的股票；有設流動性門檻、依成交金額排序或依成交金額
-///   加權時，才對這些股票逐檔查 `liquidity_start`～換股日的平均成交金額（`trade_value`）。
+///   加權時，才取這些股票 `liquidity_start`～換股日的平均成交金額（`trade_value`）。這個值與融資餘額變化（`$49`）
+///   由收盤預先算好在 `daily_screen_factor`（`sf`），沒有那一列（還沒回補）時才當場逐檔計算，兩者結果相同；
+///   當場計算時全市場約 16 萬列各要 3 秒，20 個換股日偏移會超過 30 秒上限（正式庫 2019 起「融資減少 + 成交 5000 萬」
+///   單次 5.6 → 1.3 秒、「淨值比分位 + 成交 5000 萬」6.0 → 2.2 秒）。
 /// - `picks`／`candidates`：再通過流動性門檻的股票依 `$16` 排序（`rs_score` 為相對強度，其餘為
 ///   成交金額或法人連續買超天數，本益比與股價淨值比由低到高；`magic_formula` 為同一換股日兩者都有資料的股票
 ///   中盈餘殖利率名次 + 資本報酬率名次由小到大，`peg` 為 PEG 由低到高，`low_volatility` 為年化波動度由低到高，
@@ -430,11 +433,11 @@ bench AS (
 -- 成交金額同時用於排序與權重；明確物化，避免內聯後相同的 20 日查詢被執行兩次。
 valued AS MATERIALIZED (
     SELECT f.*,
-           CASE WHEN $15::int8 IS NOT NULL OR $16::text = 'trade_value' OR $17::text <> 'equal' THEN (
+           CASE WHEN $15::int8 IS NOT NULL OR $16::text = 'trade_value' OR $17::text <> 'equal' THEN COALESCE(f.stored_trade_value, (
                SELECT AVG(q."TradeValue")::float8 FROM "DailyQuotes" q
                WHERE q.stock_symbol = f.stock_symbol
                  AND q."Date" BETWEEN f.liquidity_start AND f.date
-           ) END AS trade_value
+           )) END AS trade_value
     FROM filtered f
 ),
 picks AS (

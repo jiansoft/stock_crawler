@@ -23,7 +23,7 @@ fn backtest_sql_variants_are_well_formed() {
     assert!(BACKTEST_SQL.contains("$15::int8 IS NOT NULL OR $16::text = 'trade_value'"));
     assert!(BACKTEST_SQL.contains("ORDER BY CASE $16::text"));
     assert!(BACKTEST_SQL.contains("NULL::float8 AS foreign_buy, NULL::float8 AS trust_buy"));
-    assert!(BACKTEST_SQL.contains("OR $17::text <> 'equal' THEN ("));
+    assert!(BACKTEST_SQL.contains("OR $17::text <> 'equal' THEN COALESCE("));
     // 續抱名單不查成交金額，改在選定持股後補查（`HOLD_TRADE_VALUES_SQL`）。
     assert!(!BACKTEST_SQL.contains("CASE WHEN $17::text <> 'equal' THEN ("));
     assert!(
@@ -133,7 +133,12 @@ fn backtest_sql_variants_are_well_formed() {
     assert!(BACKTEST_SQL.contains("COALESCE(pp.pb_percentile <= $56, FALSE)"));
     assert!(BACKTEST_SQL.contains("WHEN 'pb_percentile' THEN -pb_percentile"));
     assert!(BACKTEST_SQL.contains("(hc.percent_400 - hb.percent_400)::float8 >= $48"));
-    assert!(BACKTEST_SQL.contains("mg.margin_change <= $49"));
+    assert!(
+        BACKTEST_SQL.contains(
+            "COALESCE(COALESCE(sf.margin_change_percent, mg.margin_change) <= $49, FALSE)"
+        )
+    );
+    assert!(BACKTEST_SQL.contains("COALESCE(f.stored_trade_value, ("));
     assert!(BACKTEST_SQL.contains("OFFSET 19"));
     assert!(BACKTEST_SQL.contains("AND (NOT $47::bool OR tt.passed IS TRUE)"));
     assert!(BACKTEST_SQL.contains("q.\"ClosingPrice\" >= q.minimum_price_in_year * 1.3 AS passed"));

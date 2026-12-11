@@ -15,7 +15,8 @@ macro_rules! filtered_cte {
            CASE WHEN qv.pe > 0 AND eg.growth > 0 AND eg.growth <= 100 THEN qv.pe / eg.growth END AS peg,
            rk.volatility, pp.pb_percentile, rdr.rd_ratio,
            -- 葛拉漢乘積：本益比 × 股價淨值比（`qv` 已把 0 以下轉成 NULL，虧損股沒有資料）。
-           qv.pe * qv.pb AS pe_pb_product,"#,
+           qv.pe * qv.pb AS pe_pb_product,
+           sf.avg_trade_value AS stored_trade_value,"#,
             $chip_columns,
             r#"
     FROM universe u
@@ -165,14 +166,23 @@ macro_rules! filtered_cte {
           AND q.minimum_price_in_year > 0
     ) tt ON TRUE
     LEFT JOIN LATERAL (
+        -- 收盤後算好的選股因子（平均成交金額、融資餘額變化）；只在用到這兩個值時才查（主鍵查詢）。
+        SELECT v.date, v.avg_trade_value, v.margin_change_percent
+        FROM daily_screen_factor v
+        WHERE ($15::int8 IS NOT NULL OR $16::text = 'trade_value' OR $17::text <> 'equal' OR $49::float8 IS NOT NULL)
+          AND v.date = u.date
+          AND v.stock_symbol = u.stock_symbol
+    ) sf ON TRUE
+    LEFT JOIN LATERAL (
         -- 融資餘額變化（%）：融資資料收盤後才公布，換股日只用前一個交易日（含）以前 10 天內最近一筆，
-        -- 對同一檔往前第 20 筆；基期為 0（不能融資或沒有資料）時沒有資料。只在設 `$49` 時才查。
+        -- 對同一檔往前第 20 筆；基期為 0（不能融資或沒有資料）時沒有資料。只在設 `$49`、且 `sf` 沒有這一列時才查。
         SELECT (cur.margin_balance - base.margin_balance)::float8 * 100
                    / NULLIF(base.margin_balance, 0)::float8 AS margin_change
         FROM (
             SELECT m."date", m.margin_balance
             FROM chip_daily m
             WHERE $49::float8 IS NOT NULL
+              AND sf.date IS NULL
               AND m.stock_symbol = u.stock_symbol
               AND m."date" < u.date
               AND m."date" >= u.date - 10
@@ -407,7 +417,7 @@ macro_rules! filtered_cte {
       AND ($45::smallint IS NULL OR COALESCE(rv.revenue_accel_months >= $45, FALSE))
       AND ($46::int IS NULL OR dg.growth_years >= $46)
       AND (NOT $47::bool OR tt.passed IS TRUE)
-      AND ($49::float8 IS NULL OR mg.margin_change <= $49)
+      AND ($49::float8 IS NULL OR COALESCE(COALESCE(sf.margin_change_percent, mg.margin_change) <= $49, FALSE))
       -- 包 COALESCE：嚴格比較會讓 eps_growth 的 LEFT JOIN 降成 INNER JOIN、改變連接順序。
       AND ($50::float8 IS NULL OR COALESCE(qv.pe > 0 AND eg.growth > 0 AND eg.growth <= 100 AND qv.pe / eg.growth <= $50, FALSE))
       AND ($51::float8 IS NULL OR COALESCE(rk.volatility <= $51, FALSE))

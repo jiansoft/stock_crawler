@@ -131,6 +131,23 @@ async fn screen_backtest_chip_concentration_uses_published_data_only() {
         ]
     );
 
+    // 融資變化改由預先算好的 daily_screen_factor 提供時，結果相同。
+    crate::app::calculation::screen_factor::calculate_screen_factors_between(day(1), day(8))
+        .await
+        .expect("計算選股因子");
+    let (_, stored) = query("limit=2&max_margin_change_percent=-10").await;
+    assert_eq!(
+        periods(&stored),
+        [
+            ("1993-03-01".to_owned(), 1, Some(10.0)),
+            ("1993-03-08".to_owned(), 1, Some(8.0)),
+        ]
+    );
+    sqlx::query("DELETE FROM daily_screen_factor WHERE stock_symbol LIKE '79979B%'")
+        .execute(pool)
+        .await
+        .expect("清除選股因子");
+
     let (_, plain) = query("limit=2").await;
     assert!(plain["min_holder_400_change"].is_null(), "{plain}");
     assert!(plain["max_margin_change_percent"].is_null(), "{plain}");

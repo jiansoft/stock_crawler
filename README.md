@@ -239,6 +239,7 @@ ETF 比較明細與曝險成分股共用容量 512、TTL 五分鐘的查詢快�
 | `daily_stock_price_stats` | 市場廣度（漲跌家數、均線上下、52 週新高／新低） | 15:00 收盤後 | `test_backfill_market_breadth` |
 | `daily_market_valuation` | 上市、上櫃與合計的本益比、股價淨值比中位數 | 17:30、20:30 | `test_backfill_market_valuation`（2012 起） |
 | `daily_pb_percentile` | 每檔當天股價淨值比在自身近 5 年的百分位（樣本至少 480 筆） | 15:00 收盤 | `test_backfill_pb_percentiles`（2019 起，逐月） |
+| `daily_screen_factor` | 條件選股回測預先算好的近 20 日平均成交金額與近 20 筆融資餘額變化 | 15:00 收盤（重算近 10 天） | `test_backfill_screen_factors`（2019 起，逐月） |
 | `chip_daily` | 三大法人買賣超、融資融券餘額與連續天數 | 21:50 | `test_backfill_chip_daily`、`test_backfill_chip_streaks` |
 | `broker_flow` | 持股的主力進出（買賣超前幾名分點） | 20:40 | 無法回補（來源只有當天） |
 | `holder_distribution` | 集保千張大戶與 400 張以上週摘要 | 週六 10:40 | 集保只有最新一週；2023-07～2026-09 由神秘金字塔（norway.twsthr.info）一次性回補 |
