@@ -20,6 +20,7 @@ mod financial_health;
 mod financial_reports;
 mod fundamentals;
 mod industries;
+mod institutional_cost;
 mod institutional_flow;
 mod margin;
 mod market;
@@ -31,6 +32,7 @@ mod market_valuation;
 mod peers;
 mod portfolio;
 mod portfolio_chip;
+mod portfolio_correlation;
 mod portfolio_dividend_fill;
 mod portfolio_etf_exposure;
 mod portfolio_history;
@@ -40,6 +42,7 @@ mod public_offering;
 mod relative_strength;
 mod screen_backtest;
 mod screening;
+mod seasonality;
 mod signal_history;
 mod signals;
 mod stocks;
@@ -103,6 +106,9 @@ pub(super) use fundamentals::{
 pub(super) use industries::{
     IndustryMover, IndustryPerformance, IndustryPerformanceParams, IndustryPerformanceResponse,
 };
+pub(super) use institutional_cost::{
+    InstitutionalCostItem, InstitutionalCostParams, InstitutionalCostResponse,
+};
 pub(super) use institutional_flow::{
     FlowSideParamValue, IndustryFlowItem, IndustryFlowParams, IndustryFlowResponse,
     IndustryFlowStock, InstitutionalFlowItem, InstitutionalFlowParams, InstitutionalFlowResponse,
@@ -143,6 +149,10 @@ pub(super) use portfolio::{
 pub(super) use portfolio_chip::{
     PortfolioChipBroker, PortfolioChipBrokerNet, PortfolioChipBrokerRecent, PortfolioChipItem,
     PortfolioChipParams, PortfolioChipResponse,
+};
+pub(super) use portfolio_correlation::{
+    CorrelationPairItem, PortfolioCorrelationHolding, PortfolioCorrelationParams,
+    PortfolioCorrelationResponse,
 };
 pub(super) use portfolio_dividend_fill::{
     PortfolioDividendFillItem, PortfolioDividendFillParams, PortfolioDividendFillResponse,
@@ -185,6 +195,9 @@ pub(super) use screen_backtest::{
 pub(super) use screening::{
     ScreenedStock, SortOrderParamValue, StockScreenSortValue, StockScreeningParams,
     StockScreeningResponse,
+};
+pub(super) use seasonality::{
+    SeasonalityMonth, SeasonalityParams, SeasonalityResponse, SeasonalityYearValue,
 };
 pub(super) use signal_history::{
     BenchmarkStat, BenchmarkYear, GroupByParamValue, HorizonStat, PerformanceYear,

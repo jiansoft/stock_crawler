@@ -11,3 +11,5 @@ pub mod valuation;
 
 pub use entity::MarketIndex;
 pub use repository::MarketIndexRepository;
+/// 月份季節性（依月份彙總歷年報酬）。
+pub mod seasonality;

@@ -6,6 +6,8 @@ pub mod dividend_forecast;
 pub mod forecast_accuracy;
 // 持股籌碼日報（當日持股的法人、信用交易與主力進出，與通知共用門檻）。
 pub mod chip;
+/// 持股報酬的相關性、波動度與風險貢獻。
+pub mod correlation;
 pub mod entity;
 /// 持股穿透曝險（持有 ETF 依前十大持股拆到成分股，與直接持股合併）。
 pub mod exposure;
