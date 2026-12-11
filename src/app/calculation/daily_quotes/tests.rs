@@ -121,3 +121,104 @@ async fn test_calculate_moving_average() {
 
     tracing::debug!("結束 calculate_moving_average");
 }
+
+const DILUTED: &str = "79979N";
+const PLAIN: &str = "79979O";
+const UNKNOWN: &str = "79979R";
+
+async fn cleanup_price_to_book() {
+    for sql in [
+        r#"DELETE FROM "DailyQuotes" WHERE stock_symbol = ANY($1)"#,
+        "DELETE FROM quote_history_record WHERE security_code = ANY($1)",
+        "DELETE FROM dividend WHERE security_code = ANY($1)",
+        "DELETE FROM financial_statement WHERE security_code = ANY($1)",
+    ] {
+        sqlx::query(sql)
+            .bind([DILUTED, PLAIN, UNKNOWN])
+            .execute(crate::infra::database::get_connection())
+            .await
+            .expect("清除測試資料");
+    }
+    for symbol in [DILUTED, PLAIN, UNKNOWN] {
+        SHARE.stocks.write().expect("stocks 快取").remove(symbol);
+        SHARE
+            .quote_history_records
+            .write()
+            .expect("歷史極值快取")
+            .remove(symbol);
+    }
+}
+
+/// 每日收盤計算：配股除權、季報還沒反映新股本的股票淨值比乘上稀釋倍數，其餘照原本的每股淨值；
+/// 不在股票主檔快取的代號為 0。
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "integration-tests"),
+    ignore = "需要外部服務（PostgreSQL），請加 --features integration-tests 執行"
+)]
+async fn calculate_moving_average_writes_diluted_price_to_book() {
+    dotenvy::dotenv().ok();
+    if crate::infra::database::ping().await.is_err() {
+        println!("跳過 calculate_moving_average_writes_diluted_price_to_book：無資料庫連接");
+        return;
+    }
+    let pool = crate::infra::database::get_connection();
+    cleanup_price_to_book().await;
+    for symbol in [DILUTED, PLAIN] {
+        let mut stock = crate::domain::registry::entity::Stock::register(
+            symbol.to_owned(),
+            "測試".to_owned(),
+            2,
+            1,
+        );
+        stock.update_net_asset_value(dec!(50));
+        SHARE
+            .stocks
+            .write()
+            .expect("stocks 快取")
+            .insert(symbol.to_owned(), stock);
+    }
+    sqlx::query(
+        r#"INSERT INTO "DailyQuotes" ("Date", stock_symbol, year, month, day, "OpeningPrice", "HighestPrice", "LowestPrice", "ClosingPrice")
+           SELECT '1995-09-05', symbol, 1995, 9, 5, 100, 100, 100, 100 FROM unnest($1::text[]) AS symbol"#,
+    )
+    .bind([DILUTED, PLAIN, UNKNOWN])
+    .execute(pool)
+    .await
+    .expect("插入日線");
+    // 8/10 除權配股 10 元（股數變兩倍），最新季報是 6/30。
+    sqlx::query(
+        r#"INSERT INTO dividend (security_code, year, year_of_dividend, quarter, stock_dividend, "ex-dividend_date2")
+           VALUES ($1, 1995, 1994, '', 10, '1995-08-10')"#,
+    )
+    .bind(DILUTED)
+    .execute(pool)
+    .await
+    .expect("插入股利");
+    sqlx::query(
+        "INSERT INTO financial_statement (security_code, year, quarter, net_asset_value_per_share)
+         VALUES ($1, 1995, 'Q2', 50)",
+    )
+    .bind(DILUTED)
+    .execute(pool)
+    .await
+    .expect("插入季報");
+
+    let result = calculate_moving_average(date(1995, 9, 5)).await;
+    let ratios: Vec<(String, Decimal)> = sqlx::query_as(
+        r#"SELECT stock_symbol, "price-to-book_ratio" FROM "DailyQuotes"
+           WHERE "Date" = '1995-09-05' AND stock_symbol = ANY($1) ORDER BY stock_symbol"#,
+    )
+    .bind([DILUTED, PLAIN, UNKNOWN])
+    .fetch_all(pool)
+    .await
+    .expect("讀回淨值比");
+    cleanup_price_to_book().await;
+
+    result.expect("計算成功");
+    assert_eq!(
+        ratios,
+        [(DILUTED, dec!(4)), (PLAIN, dec!(2)), (UNKNOWN, dec!(0))]
+            .map(|(symbol, ratio)| (symbol.to_owned(), ratio))
+    );
+}
