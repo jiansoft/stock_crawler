@@ -1,7 +1,7 @@
-//! 盤後資料完整性檢查：大盤指數、三大法人與融資融券、外資持股與官方本益比。
+//! 盤後資料完整性檢查：大盤指數、三大法人與融資融券、外資持股、持股主力進出與官方本益比。
 //!
-//! 這些資料由各自的排程在收盤後寫入（指數 15:00、官方本益比 17:30／20:30、籌碼 21:50、外資持股
-//! 22:00），排程失敗（例如資料庫停機）時當天就一直缺著。這裡在當天收盤匯總之後再檢查一次：
+//! 這些資料由各自的排程在收盤後寫入（指數 15:00、官方本益比 17:30／20:30、主力進出 20:40、籌碼 21:50、
+//! 外資持股 22:00），排程失敗（例如資料庫停機）時當天就一直缺著。這裡在當天收盤匯總之後再檢查一次：
 //! 指數在 17:00／19:00 的收盤檢查一起看，其餘在 23:00 檢查；筆數為 0 或低於近期交易日最大值的
 //! [`COVERAGE_MIN_PERCENT`]% 就重跑對應的排程並告警。官方本益比只會補日線為 0 的欄位、重跑安全，
 //! 筆數也看不出有沒有漏補，所以直接重跑，有補到才告警。
@@ -14,6 +14,7 @@ use super::{COVERAGE_MIN_PERCENT, is_market_closed};
 use crate::{
     app::backfill::taiwan_stock_index,
     app::backfill::{chip, official_ratio, qualified_foreign_institutional_investor},
+    app::event::taiwan_stock::broker_flow,
     core::alert,
     domain::quote::{
         after_hours::{AfterHoursCounts, AfterHoursDataQuery},
@@ -34,6 +35,9 @@ pub(crate) enum AfterHours {
     Chip,
     /// 外資持股（`qfii_history`）。
     ForeignHolding,
+    /// 持股主力進出（`broker_flow`）。來源只給最近一天，20:40 還沒更新又不重抓，那天就永遠缺
+    /// （2026-12-02）。
+    BrokerFlow,
 }
 
 impl AfterHours {
@@ -42,6 +46,7 @@ impl AfterHours {
             Self::Index => "大盤指數",
             Self::Chip => "三大法人與融資融券",
             Self::ForeignHolding => "外資持股",
+            Self::BrokerFlow => "持股主力進出",
         }
     }
 
@@ -50,6 +55,7 @@ impl AfterHours {
             Self::Index => counts.index,
             Self::Chip => counts.chip,
             Self::ForeignHolding => counts.foreign_holding,
+            Self::BrokerFlow => counts.broker_flow,
         }
     }
 }
@@ -58,13 +64,14 @@ impl AfterHours {
 pub(crate) const WITH_CLOSING: [AfterHours; 1] = [AfterHours::Index];
 
 /// 23:00 檢查的盤後資料（指數再看一次）。
-pub(crate) const LATE_EVENING: [AfterHours; 3] = [
+pub(crate) const LATE_EVENING: [AfterHours; 4] = [
     AfterHours::Index,
     AfterHours::Chip,
     AfterHours::ForeignHolding,
+    AfterHours::BrokerFlow,
 ];
 
-/// 排程入口（23:00）：檢查指數、籌碼與外資持股，缺漏就重跑並告警；再重跑一次官方本益比補寫。
+/// 排程入口（23:00）：檢查指數、籌碼、外資持股與主力進出，缺漏就重跑並告警；再重跑一次官方本益比補寫。
 ///
 /// # Errors
 ///
@@ -94,6 +101,8 @@ pub(crate) async fn ensure(date: Date, items: &[AfterHours]) -> Result<()> {
                 .map(|_| ()),
             // 外資持股排程只抓當天，`date` 一定是今天（見 `ensure_after_hours`）。
             AfterHours::ForeignHolding => qualified_foreign_institutional_investor::execute().await,
+            // 同上，只抓得到最近一天；通知有送達去重，重跑不會重複發。
+            AfterHours::BrokerFlow => broker_flow::execute().await,
         }
     })
     .await?;

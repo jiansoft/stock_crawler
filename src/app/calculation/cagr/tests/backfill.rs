@@ -161,3 +161,55 @@ fn group_helpers_index_by_symbol() {
     assert_eq!(prices["2330"][&date(2024, 6, 20)], dec(120));
     assert_eq!(prices["1101"].len(), 1);
 }
+
+/// 排程補缺：只挑「有日線、整天沒有 CAGR」的交易日，補算不報錯；已有 CAGR 的日子不再列出。
+#[tokio::test]
+#[cfg_attr(not(feature = "integration-tests"), ignore = "需要隔離 PostgreSQL")]
+async fn fill_missing_days_targets_days_without_cagr() {
+    use crate::infra::database::repository::performance::PgCagrRepository;
+
+    dotenvy::dotenv().ok();
+    let pool = crate::infra::database::get_connection();
+    const SYMBOL: &str = "79979CG";
+    let (from, until) = (date(1990, 8, 1), date(1990, 8, 8));
+    let cleanup = || async {
+        for sql in [
+            r#"DELETE FROM "DailyQuotes" WHERE stock_symbol = $1"#,
+            "DELETE FROM stock_cagr WHERE stock_symbol = $1",
+        ] {
+            sqlx::query(sql)
+                .bind(SYMBOL)
+                .execute(pool)
+                .await
+                .expect("清除測試資料");
+        }
+    };
+    cleanup().await;
+    sqlx::query(
+        r#"INSERT INTO "DailyQuotes" ("Date", stock_symbol, "ClosingPrice", "TradingVolume")
+           SELECT d::date, $1, 50, 1000 FROM unnest(ARRAY['1990-08-06', '1990-08-07', '1990-08-08']) AS d"#,
+    )
+    .bind(SYMBOL)
+    .execute(pool)
+    .await
+    .expect("種入日線");
+    sqlx::query(
+        "INSERT INTO stock_cagr (date, stock_symbol, period) VALUES ('1990-08-07', $1, 'Y1')",
+    )
+    .bind(SYMBOL)
+    .execute(pool)
+    .await
+    .expect("種入 CAGR");
+
+    let missing = PgCagrRepository::new()
+        .fetch_dates_without_cagr(from, until)
+        .await;
+    let filled = fill_missing_days(from, until).await;
+    cleanup().await;
+    assert_eq!(
+        missing.expect("查詢缺日"),
+        [date(1990, 8, 6)],
+        "已有 CAGR 的 08-07 與界線 08-08 不列"
+    );
+    filled.expect("補算不應失敗");
+}

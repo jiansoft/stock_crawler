@@ -359,3 +359,17 @@ async fn execute_reads_today_regime() {
     }
     execute().await.expect("大盤多空通知不應失敗");
 }
+
+/// 只有回檔達到新的一級、沒有其他變化時也發；收復高點時註明最深回檔。
+#[test]
+fn build_message_reports_drawdown() {
+    let message = build_message(&series(&[85.0, 91.0, 100.0]), &[], None).expect("回檔達 15%");
+    let line = "• 自 52 週高點 100.00（10-14）回檔 15.00%，首次達 15%";
+    assert!(message.contains(&esc(line)), "{message}");
+
+    let message = build_message(&series(&[101.0, 80.0, 100.0]), &[], None).expect("收復高點");
+    let line = "• 收復 52 週高點 100.00（10-14），這段最深回檔 20.00%";
+    assert!(message.contains(&esc(line)), "{message}");
+
+    assert!(build_message(&series(&[85.0, 85.0, 100.0]), &[], None).is_none());
+}

@@ -13,6 +13,11 @@ permissions:
   pull-requests: write
   issues: read
 
+# 同一個 PR 有新推送時取消還在跑的舊一輪；main 每個 commit 各自一組，不互相取消。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -124,7 +129,7 @@ jobs:
   build:
     name: Build
     runs-on: ubuntu-latest
-    needs: [fmt, check, deny]
+    needs: [fmt]
     steps:
     - uses: actions/checkout@v7
     - name: Install Rust toolchain
@@ -149,8 +154,9 @@ jobs:
   unit-test:
     name: Unit Test
     runs-on: ubuntu-latest
-    needs: [build]
-    # 保險絲：正常執行約 4 分鐘。若測試卡死（例如連線池跨 runtime 問題），
+    # 只等格式檢查：排在 check、build 之後要多等約 4 分鐘，而這幾個 job 各自編譯、用不到對方的產物。
+    needs: [fmt]
+    # 保險絲：正常執行約 3 分鐘。若測試卡死（例如連線池跨 runtime 問題），
     # 15 分鐘就讓 job 失敗，不要吃滿 GitHub 預設的 6 小時上限。
     timeout-minutes: 15
     steps:
@@ -170,8 +176,9 @@ jobs:
     - name: Run unit tests
       # 使用 cargo nextest 執行單元測試，並透過 --profile ci 產生 JUnit XML 報告（輸出至 target/nextest/ci/junit.xml）。
       # 不開 integration-tests feature：DB/Redis 測試自動 ignored。
-      # --test-threads=1 確保共享全域狀態（cache、event dispatcher）的測試依序執行，避免 race condition。
-      run: cargo nextest run --locked --test-threads=1 --profile ci
+      # 可以並行：nextest 每個測試各開一個行程，全域狀態（cache、event dispatcher、環境變數）互不影響；
+      # 這個 job 沒有共用的資料庫。整合測試共用同一個資料庫，才要 --test-threads=1。
+      run: cargo nextest run --locked --profile ci
       env:
         RUST_BACKTRACE: 1
 
@@ -194,7 +201,8 @@ jobs:
   test:
     name: Integration Test
     runs-on: ubuntu-latest
-    needs: [build]
+    # 只等格式檢查：排在 check、build 之後要多等約 4 分鐘，而這幾個 job 各自編譯、用不到對方的產物。
+    needs: [fmt]
     # 保險絲：正常執行約 10 分鐘（debug 編譯＋DB 種子＋測試）。若測試卡死，
     # 30 分鐘就讓 job 失敗，不要吃滿 GitHub 預設的 6 小時上限。
     timeout-minutes: 30
@@ -331,7 +339,8 @@ jobs:
   coverage:
     name: Coverage
     runs-on: ubuntu-latest
-    needs: [build]
+    # 只等格式檢查：排在 check、build 之後要多等約 4 分鐘，而這幾個 job 各自編譯、用不到對方的產物。
+    needs: [fmt]
     timeout-minutes: 20
 
     services:

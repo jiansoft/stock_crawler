@@ -1,7 +1,7 @@
 //! # 盤後資料筆數
 //!
 //! 收盤後陸續寫入、不在收盤匯總裡的資料：大盤指數（15:00 與收盤匯總並行）、三大法人與融資融券
-//! （`chip_daily`，21:50）、外資持股（`qfii_history`，22:00）。完整性檢查以近期交易日的筆數判斷
+//! （`chip_daily`，21:50）、外資持股（`qfii_history`，22:00）、持股主力進出（`broker_flow`，20:40）。完整性檢查以近期交易日的筆數判斷
 //! 當天是否漏寫。
 
 use anyhow::Result;
@@ -19,6 +19,8 @@ pub struct AfterHoursCounts {
     pub chip: i64,
     /// 外資持股（`qfii_history`）筆數。
     pub foreign_holding: i64,
+    /// 持股主力進出（`broker_flow`）筆數。
+    pub broker_flow: i64,
 }
 
 /// 盤後資料的筆數查詢。

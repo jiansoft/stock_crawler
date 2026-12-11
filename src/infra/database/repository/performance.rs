@@ -62,6 +62,17 @@ fn rows_to_domain(rows: Vec<TableStockCagr>) -> Result<Vec<DomainStockCagr>> {
     rows.into_iter().map(|row| row.to_domain()).collect()
 }
 
+impl PgCagrRepository {
+    /// 有日線卻沒有 CAGR 的交易日，見 [`lookup::fetch_dates_without_cagr`]。
+    ///
+    /// # Errors
+    ///
+    /// 查詢失敗時回傳錯誤。
+    pub async fn fetch_dates_without_cagr(&self, from: Date, until: Date) -> Result<Vec<Date>> {
+        lookup::fetch_dates_without_cagr(from, until).await
+    }
+}
+
 #[async_trait]
 impl CagrRepository for PgCagrRepository {
     /// 批次 upsert 指定基準日的 CAGR 計算結果，見 [`persist::save_batch`]。

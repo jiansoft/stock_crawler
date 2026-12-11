@@ -24,6 +24,7 @@ use tokio::{
 use crate::core::logging::rotate::Rotate;
 use crate::core::util::atomic::decrement_atomic_usize;
 
+pub mod failure_streak;
 // tracing 事件寫入輪轉檔案與轉送 Seq 的 layer。
 mod layer;
 /// 日誌檔輪轉模組。

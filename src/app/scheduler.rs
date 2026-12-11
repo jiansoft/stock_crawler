@@ -1,5 +1,6 @@
 //! 排程啟動、逾時控制與執行機制；任務清單見 [`jobs`]。
 
+mod catch_up;
 mod jobs;
 
 use std::{
@@ -213,6 +214,7 @@ async fn run_job<F, Fut>(
             } else {
                 tracing::info!(task = cron_expr, name = name, elapsed_ms, "task.done");
             }
+            catch_up::note_success(name);
         }
         TaskOutcome::Failed(why) => {
             let elapsed_ms = t.elapsed().as_millis() as u64;
@@ -224,6 +226,7 @@ async fn run_job<F, Fut>(
                 error = %err_msg,
                 "task.failed"
             );
+            catch_up::note_failure(name, &err_msg);
             alert::notify_system(
                 alert::Topic::SystemCritical,
                 &format!("排程任務 [{}] 執行失敗", name),

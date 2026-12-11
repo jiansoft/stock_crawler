@@ -19,6 +19,7 @@ fn counts(d: u32, index: i64, chip: i64, foreign_holding: i64) -> AfterHoursCoun
         index,
         chip,
         foreign_holding,
+        broker_flow: 46,
     }
 }
 
@@ -46,6 +47,15 @@ fn missing_after_hours_compares_with_recent_days() {
     assert_eq!(
         missing_after_hours(&LATE_EVENING, &[counts(19, 1, 10, 0)]),
         [AfterHours::ForeignHolding]
+    );
+    // 主力進出整天沒寫入。
+    let no_broker_flow = AfterHoursCounts {
+        broker_flow: 0,
+        ..counts(19, 1, 2317, 2260)
+    };
+    assert_eq!(
+        missing_after_hours(&LATE_EVENING, &normal_week(no_broker_flow)),
+        [AfterHours::BrokerFlow]
     );
     assert!(missing_after_hours(&LATE_EVENING, &[]).is_empty());
 }

@@ -9,35 +9,35 @@ pub(super) fn definitions() -> Vec<JobDefinition> {
     vec![
         // 08:00 提醒本日除權息與明日預計除權息的股票
         job!(
-            normal,
+            catch_up,
             "0 0 8 * * *",
             "提醒本日與明日除權息股票",
             event::taiwan_stock::ex_dividend::execute,
         ),
         // 08:02 提醒本日發放股利的股票(只通知自已有的股票)
         job!(
-            normal,
+            catch_up,
             "0 2 8 * * *",
             "提醒本日持股股利發放",
             event::taiwan_stock::payable_date::execute,
         ),
         // 08:04 提醒本日開始公開申購的股票
         job!(
-            normal,
+            catch_up,
             "0 4 8 * * *",
             "提醒本日公開申購股票",
             event::taiwan_stock::public::execute,
         ),
         // 08:10（每月 1 日）上個月持股股利入帳彙總，避開 08:00～08:04 的提醒
         job!(
-            normal,
+            catch_up,
             "0 10 8 1 * *",
             "通知上月持股股利入帳",
             event::taiwan_stock::monthly_payout::execute,
         ),
         // 08:15（每月 1 日）記錄股利預估快照，供事後比對預估誤差
         job!(
-            normal,
+            catch_up,
             "0 15 8 1 * *",
             "記錄股利預估快照",
             event::taiwan_stock::forecast_snapshot::execute,
@@ -52,7 +52,7 @@ pub(super) fn definitions() -> Vec<JobDefinition> {
         ),
         // 09:00 更新股票權值佔比
         job!(
-            normal,
+            catch_up,
             "0 0 9 * * *",
             "更新股票加權權值佔比",
             stock_weight::execute

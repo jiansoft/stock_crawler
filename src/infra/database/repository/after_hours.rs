@@ -10,12 +10,13 @@ use crate::{
     infra::database::{self, repository::quote::PgQuoteRepository},
 };
 
-/// `$1` 每一天的加權指數、`chip_daily` 與 `qfii_history` 筆數；三張表都以日期為前導索引。
+/// `$1` 每一天的加權指數、`chip_daily`、`qfii_history` 與 `broker_flow` 筆數；各表都以日期為前導索引。
 const AFTER_HOURS_COUNTS_SQL: &str = r#"
 SELECT d.date,
        (SELECT COUNT(*) FROM "index" i WHERE i.category = 'TAIEX' AND i."date" = d.date) AS index,
        (SELECT COUNT(*) FROM chip_daily c WHERE c."date" = d.date) AS chip,
-       (SELECT COUNT(*) FROM qfii_history q WHERE q.date = d.date) AS foreign_holding
+       (SELECT COUNT(*) FROM qfii_history q WHERE q.date = d.date) AS foreign_holding,
+       (SELECT COUNT(*) FROM broker_flow b WHERE b."date" = d.date) AS broker_flow
 FROM UNNEST($1::date[]) WITH ORDINALITY AS d(date, ord)
 ORDER BY d.ord
 "#;
@@ -23,36 +24,23 @@ ORDER BY d.ord
 #[async_trait]
 impl AfterHoursDataQuery for PgQuoteRepository {
     async fn count_after_hours(&self, dates: &[Date]) -> Result<Vec<AfterHoursCounts>> {
-        let rows: Vec<(Date, i64, i64, i64)> =
-            sqlx::query_as::<_, (jiff_sqlx::Date, i64, i64, i64)>(AFTER_HOURS_COUNTS_SQL)
-                .bind(
-                    dates
-                        .iter()
-                        .map(|value| value.to_sqlx())
-                        .collect::<Vec<_>>(),
-                )
+        let dates: Vec<_> = dates.iter().map(|value| value.to_sqlx()).collect();
+        let rows: Vec<(jiff_sqlx::Date, i64, i64, i64, i64)> =
+            sqlx::query_as(AFTER_HOURS_COUNTS_SQL)
+                .bind(dates)
                 .fetch_all(database::get_connection())
-                .await
-                .map(|rows| {
-                    rows.into_iter()
-                        .map(|(c0, c1, c2, c3)| {
-                            (
-                                crate::infra::database::jiff_types::from_wire(c0),
-                                c1,
-                                c2,
-                                c3,
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                })?;
+                .await?;
         Ok(rows
             .into_iter()
-            .map(|(date, index, chip, foreign_holding)| AfterHoursCounts {
-                date,
-                index,
-                chip,
-                foreign_holding,
-            })
+            .map(
+                |(date, index, chip, foreign_holding, broker_flow)| AfterHoursCounts {
+                    date: database::jiff_types::from_wire(date),
+                    index,
+                    chip,
+                    foreign_holding,
+                    broker_flow,
+                },
+            )
             .collect())
     }
 }

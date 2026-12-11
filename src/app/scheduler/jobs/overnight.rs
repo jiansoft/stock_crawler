@@ -83,7 +83,7 @@ pub(super) fn definitions() -> Vec<JobDefinition> {
         // 必須排在 05:40 的 CAGR 之前：減資造成的價格跳動要先登錄成公司行動，
         // 當日的報酬率才不會把它誤算成真實漲跌。
         job!(
-            normal,
+            catch_up,
             "0 32 5 * * *",
             "回補交易所公告的減資事件",
             capital_reduction::execute,
@@ -91,7 +91,7 @@ pub(super) fn definitions() -> Vec<JobDefinition> {
         // 05:35 掃描交易所除權息公告，補齊漏抓的股利事件
         // 必須排在 05:40 的 CAGR 之前，讓當日新補進來的股利能立刻被納入計算
         job!(
-            normal,
+            catch_up,
             "0 35 5 * * *",
             "掃描除權息公告補齊漏抓事件",
             dividend::scan_announcements,
@@ -99,7 +99,7 @@ pub(super) fn definitions() -> Vec<JobDefinition> {
         // 05:37 以交易所除權除息計算結果核對近 45 天的股利日期與金額
         // Yahoo 會留著延後除息前的舊日期；必須排在 05:40 的 CAGR 之前，含息報酬才會用到正確的除息日
         job!(
-            normal,
+            catch_up,
             "0 37 5 * * *",
             "核對交易所除權息結果",
             dividend::reconcile_ex_right_results,
@@ -108,7 +108,7 @@ pub(super) fn definitions() -> Vec<JobDefinition> {
         // 必須排在 21:00 年度配息回補與 05:00~05:30 各項回補之後，
         // 否則當日結果會少算前一晚才補進來的股利
         job!(
-            normal,
+            catch_up,
             "0 40 5 * * *",
             "計算各期間年化報酬率(CAGR)",
             calculation::cagr::execute_scheduled,
@@ -116,7 +116,7 @@ pub(super) fn definitions() -> Vec<JobDefinition> {
         // 05:45 重算除權息填息事件（dividend_fill_event）：條件選股與回測的殖利率、填息率、連續配息年數條件用；
         // 排在 05:35 除權息公告掃描與 05:37 交易所核對之後，約 5 秒。
         job!(
-            normal,
+            catch_up,
             "0 45 5 * * *",
             "重算除權息填息事件",
             calculation::dividend_fill_event::execute,
@@ -134,7 +134,7 @@ pub(super) fn definitions() -> Vec<JobDefinition> {
         // 07:10 以三大財務報表重算全市場財務體質（F 分數、毛利率、負債比、近四季自由現金流），
         // 排在 06:00 採集（約 35～45 分鐘）之後；條件選股以這張表篩選。
         job!(
-            normal,
+            catch_up,
             "0 10 7 * * *",
             "重算財務體質評分",
             calculation::financial_health::execute,
@@ -143,7 +143,7 @@ pub(super) fn definitions() -> Vec<JobDefinition> {
         // 2019 起的換股日偏移掃描（次日開盤＋20 bps），輸 0050 或勝率不到一半就告警（不自動停用通知）；
         // 排在 07:10 財務體質重算之後、08:00 提醒之前。
         job!(
-            normal,
+            catch_up,
             "0 30 7 1-10 * *",
             "策略優勢滾動檢查",
             event::taiwan_stock::strategy_edge::execute,

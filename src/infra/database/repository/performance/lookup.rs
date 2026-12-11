@@ -123,3 +123,29 @@ pub(super) async fn fetch_dates_missing_period(period: CagrPeriod) -> Result<Vec
 
     Ok(rows.into_iter().map(|(date,)| date).collect())
 }
+
+/// `from`（含）～`until`（不含）之間有日線、卻完全沒有 CAGR 的交易日，由舊到新。
+pub(super) async fn fetch_dates_without_cagr(from: Date, until: Date) -> Result<Vec<Date>> {
+    let sql = r#"
+        SELECT d.date
+        FROM (
+            SELECT DISTINCT "Date" AS date
+            FROM "DailyQuotes"
+            WHERE "Date" >= $1 AND "Date" < $2
+        ) d
+        WHERE NOT EXISTS (SELECT 1 FROM stock_cagr c WHERE c.date = d.date)
+        ORDER BY d.date
+    "#;
+
+    let rows: Vec<(jiff_sqlx::Date,)> = sqlx::query_as(sql)
+        .bind(from.to_sqlx())
+        .bind(until.to_sqlx())
+        .fetch_all(database::get_connection())
+        .await
+        .with_context(|| format!("查詢 {from}～{until} 沒有 CAGR 的交易日失敗"))?;
+
+    Ok(rows
+        .into_iter()
+        .map(|(date,)| database::jiff_types::from_wire(date))
+        .collect())
+}

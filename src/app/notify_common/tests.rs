@@ -83,6 +83,24 @@ async fn cached_system_subscribers_survive_database_failure() {
     assert_eq!(*sender.0.lock().expect("測試鎖"), [101, 101]);
 }
 
+/// 連續刷新失敗只算一段，成功後歸零。
+#[tokio::test(start_paused = true)]
+async fn refresh_failures_are_counted_until_recovery() {
+    let routes = Routes {
+        fail: AtomicBool::new(true),
+        rows: vec![row()],
+    };
+    let cache = SystemRouteCache::default();
+    for _ in 0..2 {
+        assert!(cache.routes(Topic::SystemDbHealth, &routes).await.is_none());
+        tokio::time::advance(Duration::from_secs(301)).await;
+    }
+    assert!(!cache.failures.fail(), "已在連續失敗中");
+    routes.fail.store(false, Ordering::SeqCst);
+    assert!(cache.routes(Topic::SystemDbHealth, &routes).await.is_some());
+    assert_eq!(cache.failures.recover(), 0, "恢復後歸零");
+}
+
 /// 有效空快取代表會員關閉通知；僅 critical 無人訂閱或啟動就讀不到資料庫才退回。
 #[tokio::test(start_paused = true)]
 async fn fallback_is_limited_to_no_snapshot_or_empty_critical() {

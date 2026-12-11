@@ -10,22 +10,30 @@ pub(super) struct JobDefinition {
     pub(super) cron: &'static str,
     pub(super) name: &'static str,
     pub(super) create: fn() -> Result<CronJob>,
+    /// 因資料庫停機失敗後，恢復時是否當天補跑（見 [`super::catch_up`]）。
+    pub(super) catch_up: bool,
 }
 
-/// 將任務函式與固定中繼資料綁在一起，保留一般與靜默兩種記錄模式。
+/// 將任務函式與固定中繼資料綁在一起：一般（`normal`）、停機恢復後補跑（`catch_up`）與靜默（`quiet`）。
+///
+/// `catch_up` 給「漏了當天就沒了、重跑安全」的任務：提醒與通知、每日寫入與重算。隔天會自己補上的
+/// 大量採集（財報、營收、ISIN……）、綁定盤中時刻的監控與收盤匯總（另有 17:00 的完整性檢查）用 `normal`。
 macro_rules! job {
     (normal, $cron:literal, $name:literal, $task:path $(,)?) => {
-        JobDefinition {
-            cron: $cron,
-            name: $name,
-            create: || $crate::app::scheduler::create_job($cron, $name, $task),
-        }
+        job!(@define $cron, $name, $task, create_job, false)
+    };
+    (catch_up, $cron:literal, $name:literal, $task:path $(,)?) => {
+        job!(@define $cron, $name, $task, create_job, true)
     };
     (quiet, $cron:literal, $name:literal, $task:path $(,)?) => {
+        job!(@define $cron, $name, $task, create_quiet_job, false)
+    };
+    (@define $cron:literal, $name:literal, $task:path, $register:ident, $catch_up:literal) => {
         JobDefinition {
             cron: $cron,
             name: $name,
-            create: || $crate::app::scheduler::create_quiet_job($cron, $name, $task),
+            create: || $crate::app::scheduler::$register($cron, $name, $task),
+            catch_up: $catch_up,
         }
     };
 }

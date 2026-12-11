@@ -126,6 +126,80 @@ pub struct MovingAverageCross {
     pub above: bool,
 }
 
+/// 回檔幅度的第一個門檻（%）。
+pub const DRAWDOWN_FIRST_LEVEL: u32 = 10;
+
+/// 第一個門檻之後每隔幾個百分點一級。
+pub const DRAWDOWN_STEP: u32 = 5;
+
+/// 加權指數自 52 週最高收盤回檔的變化。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DrawdownChange {
+    /// 這段回檔第一次達到更深的一級。
+    Deeper {
+        /// 達到的門檻（%）：10、15、20……
+        level: u32,
+        /// 目前的回檔幅度（%，正值）。
+        drawdown_percent: f64,
+        /// 回檔起點（52 週最高收盤）與日期。
+        high: f64,
+        high_date: Date,
+    },
+    /// 收復回檔起點的收盤。
+    Recovered {
+        /// 收復的 52 週最高收盤與日期。
+        high: f64,
+        high_date: Date,
+        /// 這段回檔最深的幅度（%，正值）。
+        deepest_percent: f64,
+    },
+}
+
+/// 最新一天的回檔變化：自之前 [`WEEKS_52_DAYS`] 個交易日的最高收盤回檔，第一次達到
+/// [`DRAWDOWN_FIRST_LEVEL`] 起每 [`DRAWDOWN_STEP`] 個百分點的一級，或回檔曾達第一級後收復高點；
+/// 都不是回 `None`。`points` 由新到舊。
+pub fn drawdown_change(points: &[(Date, f64)]) -> Option<DrawdownChange> {
+    let (&(_, close), earlier) = points.split_first()?;
+    let earlier = &earlier[..earlier.len().min(WEEKS_52_DAYS)];
+    // 同樣的高點取最近一次，回檔從那天起算。
+    let (high_index, &(high_date, high)) = earlier
+        .iter()
+        .enumerate()
+        .rev()
+        .max_by(|(_, (_, a)), (_, (_, b))| a.total_cmp(b))?;
+    let drawdown = |price: f64| (1.0 - price / high) * 100.0;
+    let deepest_percent = earlier[..high_index]
+        .iter()
+        .map(|&(_, price)| drawdown(price))
+        .fold(0.0, f64::max);
+    if close >= high {
+        return (drawdown_level(deepest_percent) > 0).then_some(DrawdownChange::Recovered {
+            high,
+            high_date,
+            deepest_percent,
+        });
+    }
+    let drawdown_percent = drawdown(close);
+    let level = drawdown_level(drawdown_percent);
+    (level > drawdown_level(deepest_percent)).then_some(DrawdownChange::Deeper {
+        level,
+        drawdown_percent,
+        high,
+        high_date,
+    })
+}
+
+/// 回檔幅度（%）達到的最深門檻；未達第一級為 0。
+fn drawdown_level(percent: f64) -> u32 {
+    // 剛好跌 10% 會算成 9.999…，補回浮點誤差。
+    let percent = percent + 1e-9;
+    if percent < f64::from(DRAWDOWN_FIRST_LEVEL) {
+        return 0;
+    }
+    // 回檔介於 10～100%，取整不會溢位。
+    (percent / f64::from(DRAWDOWN_STEP)).floor() as u32 * DRAWDOWN_STEP
+}
+
 /// 指數收盤的查詢介面。
 #[async_trait]
 pub trait IndexCloseQuery: Send + Sync {

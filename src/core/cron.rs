@@ -81,6 +81,11 @@ impl CronJob {
         self.expression
     }
 
+    /// 立即執行一輪，不影響排定的觸發時間。
+    pub fn run(&self) -> impl Future<Output = ()> + Send + 'static {
+        (self.task)()
+    }
+
     /// `after` 之後（不含）的下一次觸發時間，以臺灣時間表示。
     ///
     /// # Errors
@@ -158,7 +163,7 @@ async fn drive(job: CronJob) {
         }
         // 先登記進行中再 spawn：關機時不會漏等已觸發但尚未開始的任務。
         let guard = BACKGROUND_OPERATIONS.begin();
-        let run = (job.task)();
+        let run = job.run();
         tokio::spawn(async move {
             let _guard = guard;
             run.await;
