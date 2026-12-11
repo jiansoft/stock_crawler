@@ -44,7 +44,7 @@ fn breakout() -> Vec<(Date, f64)> {
 /// 跌破 60 日均線：附均線值、距離與之前在上方的天數；20 日均線不在通知範圍。
 #[test]
 fn build_message_reports_breakdown() {
-    let message = build_message(&breakdown(), &[], None).expect("有跌破");
+    let message = build_message(&breakdown(), &[], None, None).expect("有跌破");
     for line in [
         "大盤趨勢變化︰2026-10-16",
         "加權指數收盤 100.00（-75.00%）",
@@ -60,7 +60,7 @@ fn build_message_reports_breakdown() {
 /// 站上 60 日均線並轉為多頭排列。
 #[test]
 fn build_message_reports_breakout_and_alignment() {
-    let message = build_message(&breakout(), &[], None).expect("有站上");
+    let message = build_message(&breakout(), &[], None, None).expect("有站上");
     for line in [
         "加權指數收盤 1000.00（+300.00%）",
         "• 站上 60 日均線 281.35（收盤在上方 255.43%），之前連續 1 個交易日在下方",
@@ -75,9 +75,9 @@ fn build_message_reports_breakout_and_alignment() {
 #[test]
 fn build_message_skips_without_change() {
     let closes: Vec<f64> = (0..300).map(|offset| 300.0 - f64::from(offset)).collect();
-    assert!(build_message(&series(&closes), &[], None).is_none());
-    assert!(build_message(&series(&[100.0]), &[], None).is_none());
-    assert!(build_message(&[], &[], None).is_none());
+    assert!(build_message(&series(&closes), &[], None, None).is_none());
+    assert!(build_message(&series(&[100.0]), &[], None, None).is_none());
+    assert!(build_message(&[], &[], None, None).is_none());
 }
 
 /// 一路上漲、沒有穿越也沒有排列改變的收盤。
@@ -104,22 +104,40 @@ fn breadth_day(d: u32, above: i32) -> BreadthDay {
 /// 加權指數沒有變化，但市場廣度跨過 30%：跌破、回到都發；剛好 30% 算在線上。
 #[test]
 fn build_message_reports_breadth_cross() {
-    let message = build_message(&steady(), &[breadth_day(16, 28), breadth_day(15, 31)], None)
-        .expect("廣度跌破 30%");
+    let message = build_message(
+        &steady(),
+        &[breadth_day(16, 28), breadth_day(15, 31)],
+        None,
+        None,
+    )
+    .expect("廣度跌破 30%");
     let line = "• 市場廣度：站上 60 日均線的股票 28.00%（前一日 31.00%），跌破 30%";
     assert!(message.contains(&esc(line)), "{message}");
     assert!(!message.contains("均線排列"), "{message}");
 
-    let message = build_message(&steady(), &[breadth_day(16, 30), breadth_day(15, 29)], None)
-        .expect("廣度回到 30%");
+    let message = build_message(
+        &steady(),
+        &[breadth_day(16, 30), breadth_day(15, 29)],
+        None,
+        None,
+    )
+    .expect("廣度回到 30%");
     assert!(
         message.contains(&esc("（前一日 29.00%），回到 30% 以上")),
         "{message}"
     );
 
     // 都在線的同一側：不發。
-    assert!(build_message(&steady(), &[breadth_day(16, 45), breadth_day(15, 52)], None).is_none());
-    assert!(build_message(&steady(), &[breadth_day(16, 20)], None).is_none());
+    assert!(
+        build_message(
+            &steady(),
+            &[breadth_day(16, 45), breadth_day(15, 52)],
+            None,
+            None
+        )
+        .is_none()
+    );
+    assert!(build_message(&steady(), &[breadth_day(16, 20)], None, None).is_none());
 }
 
 /// 因加權指數穿越而發送時附上當天廣度，沒有跨過門檻就不註明方向。
@@ -128,6 +146,7 @@ fn build_message_appends_breadth() {
     let message = build_message(
         &breakdown(),
         &[breadth_day(16, 45), breadth_day(15, 52)],
+        None,
         None,
     )
     .expect("有跌破");
@@ -147,6 +166,8 @@ fn cross_line_needs_moving_average() {
 struct FakeIndex {
     points: Vec<(Date, f64)>,
     fail: bool,
+    /// 只讓回檔歷史參考（讀 [`HISTORY_LIMIT`] 筆）的查詢失敗。
+    history_fail: bool,
     breadth: Vec<BreadthDay>,
     breadth_fail: bool,
 }
@@ -156,6 +177,7 @@ impl FakeIndex {
         Self {
             points,
             fail: false,
+            history_fail: false,
             breadth: Vec::new(),
             breadth_fail: false,
         }
@@ -184,10 +206,10 @@ impl IndexCloseQuery for FakeIndex {
         &self,
         category: &str,
         until: Option<Date>,
-        _limit: usize,
+        limit: usize,
     ) -> Result<Vec<(Date, f64)>> {
         assert_eq!(category, regime::TAIEX);
-        if self.fail {
+        if self.fail || (self.history_fail && limit == HISTORY_LIMIT) {
             return Err(anyhow!("index down"));
         }
         Ok(self
@@ -363,13 +385,97 @@ async fn execute_reads_today_regime() {
 /// 只有回檔達到新的一級、沒有其他變化時也發；收復高點時註明最深回檔。
 #[test]
 fn build_message_reports_drawdown() {
-    let message = build_message(&series(&[85.0, 91.0, 100.0]), &[], None).expect("回檔達 15%");
+    let message =
+        build_message(&series(&[85.0, 91.0, 100.0]), &[], None, None).expect("回檔達 15%");
     let line = "• 自 52 週高點 100.00（10-14）回檔 15.00%，首次達 15%";
     assert!(message.contains(&esc(line)), "{message}");
 
-    let message = build_message(&series(&[101.0, 80.0, 100.0]), &[], None).expect("收復高點");
+    let message = build_message(&series(&[101.0, 80.0, 100.0]), &[], None, None).expect("收復高點");
     let line = "• 收復 52 週高點 100.00（10-14），這段最深回檔 20.00%";
     assert!(message.contains(&esc(line)), "{message}");
 
-    assert!(build_message(&series(&[85.0, 85.0, 100.0]), &[], None).is_none());
+    assert!(build_message(&series(&[85.0, 85.0, 100.0]), &[], None, None).is_none());
+}
+
+/// 4 段回檔到 84（-16%）後收復，平盤 300 天，最後一天再跌到 84：由新到舊的序列與最後一天。
+fn repeated_drawdowns() -> (Vec<(Date, f64)>, Date) {
+    let mut closes = Vec::new();
+    for _ in 0..4 {
+        closes.extend(std::iter::repeat_n(100.0, 30));
+        closes.extend([84.0, 84.0, 84.0, 100.0]);
+    }
+    closes.extend(std::iter::repeat_n(100.0, 300));
+    closes.push(84.0);
+    let start = jiff::civil::date(2020, 1, 1);
+    let points: Vec<(Date, f64)> = closes
+        .iter()
+        .enumerate()
+        .map(|(index, &close)| {
+            let days = i64::try_from(index).expect("測試序列不會超過 i64");
+            (start + jiff::Span::new().days(days), close)
+        })
+        .rev()
+        .collect();
+    let last = points[0].0;
+    (points, last)
+}
+
+/// 回檔進到新的一級時附上歷史參考；讀取歷史失敗只略過那一行，仍發送。
+#[tokio::test]
+async fn run_appends_drawdown_history() {
+    let (points, last) = repeated_drawdowns();
+    let message = run(
+        &FakeIndex::new(points.clone()),
+        &FakeValuation::default(),
+        last,
+    )
+    .await
+    .expect("查詢成功")
+    .expect("回檔達 15%");
+    let line = "• 歷史參考：2020 年起回檔達 15% 共 4 次，之後 20 日平均 +19.0%（上漲 100%）、一年平均 +19.0%（上漲 100%）；任意一天進場一年平均";
+    assert!(message.contains(&esc(line)), "{message}");
+    assert!(
+        message.contains(&esc("；之後一年內平均再跌 0.0%")),
+        "{message}"
+    );
+
+    let failing = FakeIndex {
+        history_fail: true,
+        ..FakeIndex::new(points)
+    };
+    let message = run(&failing, &FakeValuation::default(), last)
+        .await
+        .expect("只有歷史查詢失敗")
+        .expect("回檔達 15%");
+    assert!(!message.contains("歷史參考"), "{message}");
+}
+
+/// 沒有 20 日樣本時不寫歷史參考；沒有一年資料時只寫 20 日。
+#[test]
+fn history_line_skips_missing_parts() {
+    use crate::domain::market_index::drawdown_history::ForwardStat;
+    let stat = |days| ForwardStat {
+        days,
+        samples: 3,
+        average: 2.5,
+        positive_rate: 66.7,
+    };
+    let mut history = DrawdownHistory {
+        level: 10,
+        since: jiff::civil::date(2000, 1, 4),
+        episodes: 3,
+        forward: vec![stat(20)],
+        baseline: Vec::new(),
+        further_average: None,
+    };
+    assert_eq!(
+        history_line(&history).as_deref(),
+        Some("• 歷史參考：2000 年起回檔達 10% 共 3 次，之後 20 日平均 +2.5%（上漲 67%）")
+    );
+    history.further_average = Some(-12.34);
+    assert!(
+        history_line(&history).is_some_and(|line| line.ends_with("；之後一年內平均再跌 12.3%"))
+    );
+    history.forward.clear();
+    assert!(history_line(&history).is_none());
 }

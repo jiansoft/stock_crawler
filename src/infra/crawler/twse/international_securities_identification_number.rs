@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use crate::core::util::datetime::TaipeiDateTime;
 use anyhow::Result;
 use scraper::{Html, Selector};
@@ -54,6 +56,9 @@ pub(crate) async fn visit_on(
     Ok(parse_isin_html(&fetch_page(mode).await?, mode))
 }
 
+/// ISIN 名冊頁的單次請求逾時：上市名冊約 10 MB，2026-12-08 標頭 10.6 秒才到，預設 15 秒讀不完 body。
+const PAGE_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// 取得指定市場的 ISIN 名冊頁（Big5 編碼）。
 async fn fetch_page(mode: StockExchangeMarket) -> Result<String> {
     let url = format!(
@@ -61,7 +66,7 @@ async fn fetch_page(mode: StockExchangeMarket) -> Result<String> {
         twse::HOST,
         mode.serial()
     );
-    util::http::get_use_big5(&url).await
+    util::http::get_use_big5_with_timeout(&url, PAGE_TIMEOUT).await
 }
 
 /// 調用 twse API 取得指定市場「全部類別」的現行掛牌證券代號名冊。

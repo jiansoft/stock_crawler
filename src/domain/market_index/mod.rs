@@ -11,5 +11,7 @@ pub mod valuation;
 
 pub use entity::MarketIndex;
 pub use repository::MarketIndexRepository;
+/// 大盤回檔的歷史參考（回檔達某一級之後的報酬）。
+pub mod drawdown_history;
 /// 月份季節性（依月份彙總歷年報酬）。
 pub mod seasonality;

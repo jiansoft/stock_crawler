@@ -11,7 +11,7 @@ use super::{
     CrossingSection, FlowSection, HoldingSection, IndustrySection, RegimeSection, StrategySection,
     allocation,
     breakout::{self, BreakoutSection},
-    crossing, dividend,
+    contribution, crossing, dividend,
     etf::{self, EtfWeekSection},
     flows, fundamentals, holding, holding_flow, industry, market, strategy, upcoming_dividend,
 };
@@ -97,7 +97,7 @@ pub(super) fn build_holdings_message(
     holdings: HoldingSection<'_>,
     stock_name: impl Fn(&str) -> String,
 ) -> Option<String> {
-    let mut lines: Vec<String> = Vec::new();
+    let mut lines: Vec<String> = contribution::lines(holdings.contribution);
     lines.extend(holding::lines(holdings.moves, &stock_name));
     for section in holdings.flows {
         lines.extend(holding_flow::lines(section));

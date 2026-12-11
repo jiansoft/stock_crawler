@@ -2,6 +2,7 @@
 
 use super::*;
 use jiff::ToSpan;
+use jiff_sqlx::ToSqlx;
 
 /// Phase 4 三個 endpoints 的真實資料庫語意整合測試（§4.8–§4.10）。
 ///
@@ -77,6 +78,31 @@ async fn phase4_endpoints_db_semantics() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(json["points"], serde_json::json!([]));
     assert_eq!(json["data_as_of"], serde_json::Value::Null);
+
+    // §4.8：同一天有報酬指數（TAIEX_TR）時一起帶出；1901 年的假資料測完即刪。
+    let seed_day = jiff::civil::date(1901, 1, 2);
+    for (category, value) in [("TAIEX", "100.5"), ("TAIEX_TR", "123.25")] {
+        sqlx::query(
+            r#"INSERT INTO "index" (category, "date", trading_volume, "transaction", trade_value, change, index, create_time, update_time)
+               VALUES ($1, $2, 0, 0, 0, 0, $3::numeric, now(), now())"#,
+        )
+        .bind(category)
+        .bind(seed_day.to_sqlx())
+        .bind(value)
+        .execute(pool)
+        .await
+        .expect("種入 1901 年指數");
+    }
+    let (status, json) =
+        get("/api/v1/market/index-history?from=1901-01-01&to=1901-01-31".to_owned()).await;
+    sqlx::query(r#"DELETE FROM "index" WHERE "date" = $1"#)
+        .bind(seed_day.to_sqlx())
+        .execute(pool)
+        .await
+        .expect("清除 1901 年指數");
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["points"][0]["index"], 100.5);
+    assert_eq!(json["points"][0]["total_return_index"], 123.25);
 
     // §4.8：正常查詢須依日期新到舊，data_as_of 為最新一筆日期。
     let (status, json) = get("/api/v1/market/index-history?limit=10".to_owned()).await;

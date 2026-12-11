@@ -6,6 +6,8 @@ pub mod dividend_forecast;
 pub mod forecast_accuracy;
 // 持股籌碼日報（當日持股的法人、信用交易與主力進出，與通知共用門檻）。
 pub mod chip;
+/// 持股損益貢獻（期間內每檔賺賠與排名）。
+pub mod contribution;
 /// 持股報酬的相關性、波動度與風險貢獻。
 pub mod correlation;
 pub mod entity;
@@ -28,3 +30,5 @@ pub mod target;
 #[cfg(test)]
 pub(crate) mod test_double;
 pub mod view;
+/// 資金加權報酬率（XIRR）。
+pub mod xirr;

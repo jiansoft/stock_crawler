@@ -8,11 +8,12 @@ use async_trait::async_trait;
 /// 解耦領域邏輯與基礎設施實作細節。
 #[async_trait]
 pub trait MarketIndexRepository: Send + Sync {
-    /// 取得最近若干筆指數資料（依日期降序排序）。
+    /// 取得分類 `category` 最近若干筆指數資料（依日期降序排序）。
     ///
     /// # 參數
+    /// * `category` - 指數分類（加權指數 `TAIEX`、報酬指數 `TAIEX_TR`）。
     /// * `limit` - 限制返回的筆數。
-    async fn fetch_latest(&self, limit: usize) -> Result<Vec<MarketIndex>>;
+    async fn fetch_latest(&self, category: &str, limit: usize) -> Result<Vec<MarketIndex>>;
 
     /// 新增或儲存市場指數實體。
     ///

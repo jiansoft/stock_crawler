@@ -44,7 +44,14 @@ async fn test_pg_market_index_repository_contract() {
     repo.save(&market_index).await.unwrap();
 
     // 3. 獲取最新資料並驗證
-    let latest = repo.fetch_latest(10).await.unwrap();
+    let latest = repo.fetch_latest(test_category, 10).await.unwrap();
+    assert!(
+        repo.fetch_latest("__NO_SUCH_INDEX__", 10)
+            .await
+            .unwrap()
+            .is_empty(),
+        "只回指定分類"
+    );
     let found = latest
         .iter()
         .find(|idx| idx.category == test_category && idx.date == test_date);

@@ -5,13 +5,16 @@ use super::{
     holding_flow::HoldingFlowSection, upcoming_dividend::UpcomingSection,
 };
 use crate::domain::{
-    portfolio::health::HoldingFundamentals, quote::relative_strength::RelativeStrengthDay,
+    portfolio::contribution::ContributionSummary, portfolio::health::HoldingFundamentals,
+    quote::relative_strength::RelativeStrengthDay,
 };
 
 /// 持股段（`holdings.weekly`）的各段：RS 一週變化、法人與主力一週買賣超、填息、下週除權息與入帳、
 /// 基本面警示、持有 ETF 與配置偏離；全部依收件者範圍產生（會員系統計畫 7.3）。
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct HoldingSection<'a> {
+    /// 本週持股損益貢獻（沒有可算的批次時為 `None`）。
+    pub(super) contribution: Option<&'a ContributionSummary>,
     /// 持股 RS 一週變化。
     pub(super) moves: &'a [HoldingMove],
     /// 外資、投信與主力在持股的一週買賣超。

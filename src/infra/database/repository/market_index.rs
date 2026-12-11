@@ -63,7 +63,7 @@ impl From<IndexDbRow> for MarketIndex {
 #[async_trait]
 impl MarketIndexRepository for PgMarketIndexRepository {
     /// 取得最近的若干筆指數記錄。
-    async fn fetch_latest(&self, limit: usize) -> Result<Vec<MarketIndex>> {
+    async fn fetch_latest(&self, category: &str, limit: usize) -> Result<Vec<MarketIndex>> {
         // 使用與原本 Index::fetch 相同的查詢語法，僅加入 limit 參數控制數量。
         let sql = r#"
             SELECT
@@ -78,12 +78,15 @@ impl MarketIndexRepository for PgMarketIndexRepository {
                 update_time
             FROM
                 "index"
+            WHERE
+                category = $1
             ORDER BY
                 "date" DESC
-            LIMIT $1;
+            LIMIT $2;
         "#;
 
         let rows = sqlx::query_as::<_, IndexDbRow>(sql)
+            .bind(category)
             .bind(limit as i64)
             .fetch_all(database::get_connection())
             .await

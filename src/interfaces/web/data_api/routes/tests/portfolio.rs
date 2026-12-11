@@ -201,6 +201,8 @@ async fn portfolio_history_endpoint_db_semantics() {
     };
     let cleanup_history = || async {
         for sql in [
+            "DELETE FROM dividend_record_detail_more WHERE stock_ownership_details_serial IN (SELECT serial FROM stock_ownership_details WHERE member_id = $1)",
+            "DELETE FROM dividend WHERE security_code = '79979DA' AND year = 2099 AND $1 > 0",
             "DELETE FROM daily_money_history_member WHERE member_id IN ($1, $1 + 1) OR (member_id = 0 AND date >= '2099-01-01')",
             "DELETE FROM stock_ownership_details WHERE member_id = $1",
             "DELETE FROM sell_history WHERE member_id = $1",
@@ -234,6 +236,9 @@ async fn portfolio_history_endpoint_db_semantics() {
         "INSERT INTO stock_ownership_details (member_id, security_code, share_quantity, holding_cost, date, created_time) VALUES ($1, '79979DA', 1, -10, '2099-01-15', '2099-02-01 10:00+08'), ($1, '79979DA', 1, -100, '2099-02-02', '2099-02-02 10:00+08')",
         "INSERT INTO sell_history (member_id, security_code, date, amount, create_time, is_reverted) VALUES ($1, '79979DA', '2099-03-01', 100, '2099-03-01 10:00+08', false), ($1, '79979DA', '2099-03-01', 999, '2099-03-01 10:00+08', true)",
         "INSERT INTO index (category, date, index, transaction) VALUES ('TAIEX', '2099-01-31', 5000, $1), ('TAIEX', '2099-02-28', 5500, $1), ('TAIEX', '2099-03-01', 5250, $1)",
+        // 02-15 發放現金股利 5 元（只算進資金加權報酬）；期間後發放的不計。
+        "INSERT INTO dividend (security_code, year, quarter, payable_date1) VALUES ('79979DA', 2099, 'Q1', '2099-02-15'), ('79979DA', 2099, 'Q2', '2099-03-02')",
+        "INSERT INTO dividend_record_detail_more (stock_ownership_details_serial, dividend_record_detail_serial, dividend_serial, cash) SELECT o.serial, 1, d.serial, 5 FROM stock_ownership_details o CROSS JOIN dividend d WHERE o.member_id = $1 AND o.holding_cost = -10 AND d.security_code = '79979DA' AND d.year = 2099",
     ] {
         sqlx::query(sql)
             .bind(MEMBER)
@@ -253,6 +258,13 @@ async fn portfolio_history_endpoint_db_semantics() {
     assert_eq!(
         (json["buys"].clone(), json["sells"].clone()),
         (110.0.into(), 100.0.into())
+    );
+    // 資金加權：-100（01-31）、-10、-100、+5 股利、+100 賣出＋99 期末 → 年化 -31.79%，29 天 -2.99%。
+    assert_eq!(json["dividends"], 5.0, "{json}");
+    assert_eq!(json["money_weighted_return_percent"], -2.99, "{json}");
+    assert!(
+        json["money_weighted_annualized_percent"].is_null(),
+        "未滿一年"
     );
     assert_eq!(json["max_drawdown_percent"], -5.24);
     assert_eq!(json["max_drawdown_peak"], "2099-01-31");

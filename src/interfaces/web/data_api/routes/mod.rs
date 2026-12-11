@@ -236,6 +236,10 @@ pub(crate) fn router() -> Router {
             axum::routing::get(handlers::portfolio_chip),
         )
         .route(
+            "/portfolio/contribution",
+            axum::routing::get(handlers::portfolio_contribution),
+        )
+        .route(
             "/portfolio/correlation",
             axum::routing::get(handlers::portfolio_correlation),
         )

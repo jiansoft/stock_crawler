@@ -52,6 +52,10 @@ async fn run(now: TaipeiDateTime) -> Result<()> {
     if let Err(why) = res_index {
         tracing::error!("Failed to taiwan_stock_index::execute() because {:#?}", why);
     }
+    // 報酬指數與加權指數同時公布；當天還沒有的話，下一個交易日會連上個月一起補。
+    if let Err(why) = backfill::total_return_index::execute(current_date).await {
+        tracing::warn!("加權報酬指數更新失敗：{why:#}");
+    }
 
     if let Err(why) = res_aggregation {
         tracing::error!("Failed to closing::aggregate() because {:#?}", why);
