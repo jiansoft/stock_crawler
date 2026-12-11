@@ -10,7 +10,7 @@ use crate::{
         repository::QuoteRepository,
     },
     infra::cache::SHARE,
-    infra::database::repository::quote::PgQuoteRepository,
+    infra::database::repository::{book_value_dilution, quote::PgQuoteRepository},
 };
 
 /// 計算所有上市櫃公司在指定日期的均線值與歷史高低點。
@@ -22,9 +22,18 @@ pub async fn calculate_moving_average(date: Date) -> Result<()> {
     // 透過倉儲獲取指定日期的每日報價領域實體列表
     let quotes = repo.fetch_quotes_by_date(date).await?;
 
+    // 配股除權後、季報還沒反映新股本的股票，每股淨值要先除以稀釋倍數
+    let dilutions = book_value_dilution::fetch_dilutions(date).await?;
+
     // 使用並行流處理計算，但不在此處執行資料庫寫入
     let results = stream::iter(quotes)
-        .map(|dq| async move { process_single_quote(dq).await })
+        .map(|dq| {
+            let dilution = dilutions
+                .get(&dq.stock_symbol)
+                .copied()
+                .unwrap_or(Decimal::ONE);
+            process_single_quote(dq, dilution)
+        })
         .buffer_unordered(util::concurrent_limit_32().expect("REASON"))
         .collect::<Vec<Result<(DomainDailyQuote, Option<QuoteHistoryRecord>)>>>()
         .await;
@@ -131,9 +140,19 @@ pub async fn recalculate_moving_averages_since(
 /// 在正式庫只要數秒，單一 UPDATE 也不會一次鎖住太多列。
 const RECALCULATE_BATCH: usize = 50;
 
-/// 處理單一報價的計算邏輯（純計算，不涉及全域快取寫入）。
+/// 股價淨值比：收盤價 ÷（每股淨值 ÷ 配股稀釋倍數）；收盤或每股淨值不大於 0 時為 0。
+fn price_to_book(closing_price: Decimal, book_value: Decimal, dilution: Decimal) -> Decimal {
+    if book_value > Decimal::ZERO && closing_price > Decimal::ZERO {
+        closing_price * dilution / book_value
+    } else {
+        Decimal::ZERO
+    }
+}
+
+/// 處理單一報價的計算邏輯（純計算，不涉及全域快取寫入）；`dilution` 為每股淨值的配股稀釋倍數。
 async fn process_single_quote(
     dq: DomainDailyQuote,
+    dilution: Decimal,
 ) -> Result<(DomainDailyQuote, Option<QuoteHistoryRecord>)> {
     let repo = PgQuoteRepository::new();
     let mut dq = dq;
@@ -142,16 +161,13 @@ async fn process_single_quote(
 
     // 2. 計算股價淨值比 (PBR)
     let stock = SHARE.get_stock(&dq.stock_symbol).await;
-    dq.price_to_book_ratio = if let Some(s) = stock {
-        // 確保淨值與收盤價皆大於零，避免除以零的錯誤
-        if s.net_asset_value_per_share() > Decimal::ZERO && dq.closing_price > Decimal::ZERO {
-            dq.closing_price / s.net_asset_value_per_share()
-        } else {
-            Decimal::ZERO
-        }
-    } else {
-        Decimal::ZERO
-    };
+    dq.price_to_book_ratio = stock.map_or(Decimal::ZERO, |stock| {
+        price_to_book(
+            dq.closing_price,
+            stock.net_asset_value_per_share(),
+            dilution,
+        )
+    });
 
     // 3. 判斷是否需要更新歷史紀錄
     let qhr_opt = {

@@ -398,7 +398,7 @@ pub(crate) struct StockScreeningParams {
     pub(crate) min_profit_years: Option<u8>,
     /// 股價淨值比歷史分位上限（0–100）：最新官方股價淨值比在自身近 5 年每日股價淨值比中的百分位（0 為 5 年最低），
     /// 例如 20 只留位在自己 5 年河流圖低檔的股票；每檔附 `pb_percentile`。單獨使用或 `sort_by=pb_percentile`
-    /// 皆算篩選條件。配股除權後官方淨值比的每股淨值要到下次財報才更新，期間百分位會偏低。
+    /// 皆算篩選條件。配股除權後到季報反映新股本之前，每股淨值先除以配股倍數再算。
     #[param(minimum = 0, maximum = 100)]
     pub(crate) max_pb_percentile: Option<f64>,
     /// 研發費用率下限（%，0–100）：最近 4 季研發費用合計 ÷ 營收合計，例如 5 只留研發投入至少營收 5% 的股票；

@@ -16,6 +16,22 @@ fn quote(date: u32, high: Decimal, low: Decimal, pbr: Decimal) -> DomainDailyQuo
     }
 }
 
+/// 淨值比：配股稀釋後的每股淨值才是分母；沒有收盤或每股淨值時為 0。
+#[test]
+fn price_to_book_dilutes_book_value() {
+    assert_eq!(price_to_book(dec!(100), dec!(50), Decimal::ONE), dec!(2));
+    // 配股 10 元、股價減半，每股淨值也要減半，淨值比不變。
+    assert_eq!(price_to_book(dec!(50), dec!(50), dec!(2)), dec!(2));
+    assert_eq!(
+        price_to_book(Decimal::ZERO, dec!(50), dec!(2)),
+        Decimal::ZERO
+    );
+    assert_eq!(
+        price_to_book(dec!(50), Decimal::ZERO, dec!(2)),
+        Decimal::ZERO
+    );
+}
+
 /// 淨值比是 0（ETF）時，價格新高、新低仍要記錄，淨值比欄位不動。
 #[test]
 fn update_qhr_fields_records_prices_without_price_to_book() {
