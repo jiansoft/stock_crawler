@@ -32,6 +32,7 @@ mod market_valuation;
 mod peers;
 mod portfolio;
 mod portfolio_chip;
+mod portfolio_contribution;
 mod portfolio_correlation;
 mod portfolio_dividend_fill;
 mod portfolio_etf_exposure;
@@ -149,6 +150,9 @@ pub(super) use portfolio::{
 pub(super) use portfolio_chip::{
     PortfolioChipBroker, PortfolioChipBrokerNet, PortfolioChipBrokerRecent, PortfolioChipItem,
     PortfolioChipParams, PortfolioChipResponse,
+};
+pub(super) use portfolio_contribution::{
+    PortfolioContributionParams, PortfolioContributionResponse, PortfolioContributionStock,
 };
 pub(super) use portfolio_correlation::{
     CorrelationPairItem, PortfolioCorrelationHolding, PortfolioCorrelationParams,
