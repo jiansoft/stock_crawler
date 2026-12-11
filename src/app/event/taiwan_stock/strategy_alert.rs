@@ -7,6 +7,8 @@
 //! [`QUERY_ENV`]／[`NAME_ENV`] 仍可另設一組（與具名策略條件相同時不重複通知）。都沒有就不做事；
 //! 讀不到實際持股時只略過對照；某個策略失敗時其餘照常通知，最後回傳錯誤。
 //!
+//! `alert` 為 false 的具名策略只做紙上追蹤：同樣跑回測，換股日寫下持股（`paper`），但不通知。
+//!
 //! 換股日另把當天的持股寫進 `strategy_rebalance`（見 [`rebalance_record`]），供
 //! `/strategy-presets/{name}/track` 追蹤實際表現；寫入失敗只記 warning，通知照發。通知同時附上依換股
 //! 紀錄結算的上一期實盤表現與追蹤以來的累積（vs 0050）；還沒有上一期紀錄或結算失敗時不附。策略持股有
@@ -104,7 +106,7 @@ pub(super) fn tracked_strategies(
     strategies
 }
 
-/// 排程入口：對每個要通知的策略，今天是換股日時發通知。
+/// 排程入口：對每個具名策略，今天是換股日時記錄持股，要通知的另發通知。
 ///
 /// # Errors
 ///
@@ -115,13 +117,13 @@ pub async fn execute() -> Result<()> {
         .list()
         .await
         .context("讀取具名策略失敗")?;
-    let strategies = alert_strategies(
+    let strategies = tracked_strategies(
         presets,
         std::env::var(QUERY_ENV).ok(),
         std::env::var(NAME_ENV).ok(),
     );
     if strategies.is_empty() {
-        tracing::info!("策略換股通知：沒有要通知的具名策略，也未設定 {QUERY_ENV}，略過");
+        tracing::info!("策略換股通知：沒有具名策略，也未設定 {QUERY_ENV}，略過");
         return Ok(());
     }
     let gateway = ports::strategy_gateway()?;
@@ -193,7 +195,7 @@ pub async fn record_current_rebalance(preset_name: &str) -> Result<Option<(Date,
     Ok(Some((record.date, inserted)))
 }
 
-/// 逐一跑策略回測，今天換股的寫入換股紀錄並發通知：市場段（`market.strategy_rebalance`）內容相同，
+/// 逐一跑策略回測，今天換股的寫入換股紀錄，要通知的策略另發通知：市場段（`market.strategy_rebalance`）內容相同，
 /// 持股段（`holdings.strategy_overlap`）經 `overlap` 依收件者範圍產生。
 async fn notify(
     gateway: &dyn StrategyGateway,
@@ -230,6 +232,9 @@ async fn notify(
                 "策略換股通知：寫入 {} 換股紀錄失敗：{error:?}",
                 record.preset_name
             ),
+        }
+        if !strategy.alert {
+            continue;
         }
         let settlement = match gateway.settlement(&record.preset_name, record.date).await {
             Ok(settlement) => settlement,
@@ -287,6 +292,7 @@ fn rebalance_record(
         etf_weight: rebalance.etf_weight,
         cash: rebalance.cash,
         market_filtered: rebalance.market_filtered,
+        paper: !strategy.alert,
         holdings: rebalance
             .added
             .iter()

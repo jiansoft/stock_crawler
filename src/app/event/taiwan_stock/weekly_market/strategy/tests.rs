@@ -1,6 +1,7 @@
 //! 多策略週報的資料載入、去重與個別失敗降級測試。
 
 use super::*;
+use crate::app::event::taiwan_stock::strategy_alert::alert_strategies;
 use crate::domain::strategy::StrategyPreset;
 use anyhow::{Result, bail};
 use async_trait::async_trait;
@@ -189,6 +190,7 @@ async fn named_strategies_deduplicate_and_degrade_independently() {
     assert!(positions[1].settlement.is_none());
     let rendered = lines(&StrategySection {
         positions,
+        papers: Vec::new(),
         edges: Vec::new(),
     })
     .join("\n");
@@ -216,4 +218,83 @@ async fn unnamed_env_strategy_uses_record_key() {
     assert_eq!(positions.len(), 1);
     assert!(positions[0].name.is_empty());
     assert!(positions[0].settlement.is_some());
+}
+
+/// 紙上追蹤的策略不跑回測、只列換股紀錄的累積；結算失敗的不列。
+#[tokio::test]
+async fn paper_strategies_list_recorded_returns() {
+    let preset = |name: &str| StrategyPreset {
+        name: name.to_owned(),
+        query: "bad".to_owned(),
+        description: String::new(),
+        alert: false,
+    };
+    let repository = Repository {
+        fail: false,
+        presets: vec![preset("費雪"), preset("無結算")],
+    };
+    let section = load_section(
+        &repository,
+        Ok(std::sync::Arc::new(Gateway)),
+        None,
+        None,
+        Vec::new(),
+        date(2026, 10, 17),
+    )
+    .await
+    .expect("有紙上追蹤");
+    assert!(section.positions.is_empty());
+    assert_eq!(
+        lines(&section),
+        [
+            "",
+            "紙上追蹤累積（不通知，未扣成本）",
+            "• 費雪：+5.50%（0050 +1.25%，2026-10-16 起 2 期）",
+        ]
+    );
+}
+
+/// 紙上追蹤依超額報酬由大到小，缺數字的排最後。
+#[tokio::test]
+async fn paper_strategies_sort_by_excess() {
+    struct Ranked;
+
+    #[async_trait]
+    impl StrategyGateway for Ranked {
+        async fn latest_rebalance(&self, _: &str) -> Result<Option<StrategyRebalance>> {
+            unreachable!("紙上追蹤不跑回測")
+        }
+
+        async fn settlement(&self, name: &str, date: Date) -> Result<Option<StrategySettlement>> {
+            let cumulative_return = match name {
+                "沒紀錄" => return Ok(None),
+                "缺數字" => None,
+                "普通" => Some(1.0),
+                _ => Some(9.0),
+            };
+            Ok(Some(StrategySettlement {
+                start: date,
+                end: date,
+                strategy_return: None,
+                etf_return: None,
+                portfolio_return: None,
+                etf_weight: 0,
+                tracked_from: date,
+                periods: 1,
+                cumulative_return,
+                etf_cumulative_return: Some(2.0),
+            }))
+        }
+    }
+
+    let strategies = ["缺數字", "普通", "沒紀錄", "最好"]
+        .map(|name| TrackedStrategy {
+            name: name.to_owned(),
+            query: String::new(),
+            alert: false,
+        })
+        .to_vec();
+    let papers = load_papers(&Ranked, strategies, date(2026, 10, 17)).await;
+    let names: Vec<&str> = papers.iter().map(|paper| paper.name.as_str()).collect();
+    assert_eq!(names, ["最好", "普通", "缺數字"]);
 }

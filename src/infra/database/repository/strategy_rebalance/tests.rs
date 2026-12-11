@@ -33,6 +33,8 @@ async fn save_keeps_first_record_and_lists_by_date() {
         etf_weight: 50,
         cash: 10.0,
         market_filtered: false,
+        // 兩種都要能原樣讀回。
+        paper: d == 1,
         holdings: vec![
             RecordedHolding {
                 symbol: symbol.to_owned(),

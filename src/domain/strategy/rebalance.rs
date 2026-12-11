@@ -35,6 +35,8 @@ pub struct StrategyRebalanceRecord {
     pub cash: f64,
     /// 大盤濾網沒過、策略部位空手。
     pub market_filtered: bool,
+    /// 紙上追蹤：當時這個策略沒有開通知，只有記錄、沒有對外通知。
+    pub paper: bool,
     /// 策略部位持股，依排序由前到後。
     pub holdings: Vec<RecordedHolding>,
 }

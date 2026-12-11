@@ -12,14 +12,15 @@ use crate::infra::database;
 /// 寫入一次換股；同策略同一天已有紀錄時不覆蓋。
 const SAVE_SQL: &str = r#"
 INSERT INTO strategy_rebalance
-    (preset_name, date, query, hold_days, etf_weight, cash, market_filtered, symbols, names, weights)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+    (preset_name, date, query, hold_days, etf_weight, cash, market_filtered, symbols, names, weights,
+     paper)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 ON CONFLICT (preset_name, date) DO NOTHING
 "#;
 
 /// 指定策略的全部換股紀錄，依換股日由舊到新。
 const LIST_SQL: &str = r#"
-SELECT date, query, hold_days, etf_weight, cash, market_filtered, symbols, names, weights
+SELECT date, query, hold_days, etf_weight, cash, market_filtered, symbols, names, weights, paper
 FROM strategy_rebalance
 WHERE preset_name = $1
 ORDER BY date
@@ -36,6 +37,7 @@ type RecordRow = (
     Vec<String>,
     Vec<Option<String>>,
     Vec<f64>,
+    bool,
 );
 
 /// 基於 PostgreSQL `strategy_rebalance` 表的換股紀錄倉儲。
@@ -78,6 +80,7 @@ impl StrategyRebalanceRepository for PgStrategyRebalanceRepository {
             .bind(&symbols)
             .bind(&names)
             .bind(&weights)
+            .bind(record.paper)
             .execute(database::get_connection())
             .await
             .context("寫入策略換股紀錄失敗")?;
@@ -103,6 +106,7 @@ impl StrategyRebalanceRepository for PgStrategyRebalanceRepository {
                     symbols,
                     names,
                     weights,
+                    paper,
                 )| {
                     StrategyRebalanceRecord {
                         preset_name: preset_name.to_owned(),
@@ -112,6 +116,7 @@ impl StrategyRebalanceRepository for PgStrategyRebalanceRepository {
                         etf_weight: u8::try_from(etf_weight).unwrap_or_default(),
                         cash,
                         market_filtered,
+                        paper,
                         holdings: symbols
                             .into_iter()
                             .zip(names)

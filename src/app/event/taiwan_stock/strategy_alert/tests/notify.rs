@@ -25,6 +25,7 @@ fn rebalance_record_keeps_added_then_kept() {
             etf_weight: 50,
             cash: 10.0,
             market_filtered: false,
+            paper: false,
             holdings: vec![
                 RecordedHolding {
                     symbol: "2330".to_owned(),
@@ -210,5 +211,33 @@ async fn overlap_only_on_rebalance_day() {
     )
     .await
     .expect("不換股");
+    assert!(overlap.calls.lock().expect("鎖未中毒").is_empty());
+}
+
+/// 紙上追蹤的策略：換股日只寫紀錄（標記 `paper`），不結算、不產生持股段。
+#[tokio::test]
+async fn paper_strategy_only_records_rebalance() {
+    let recorder = FakeRecorder::default();
+    let overlap = FakeOverlap::default();
+    let fake = gateway(Some(rebalance()));
+    notify(
+        &fake,
+        &recorder,
+        &FakeFundamentals::failing(),
+        &overlap,
+        &[TrackedStrategy {
+            name: "費雪".to_owned(),
+            query: "from=2019-06-01".to_owned(),
+            alert: false,
+        }],
+        day(16),
+    )
+    .await
+    .expect("記錄成功");
+    let saved = recorder.saved.lock().expect("鎖未中毒");
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].preset_name, "費雪");
+    assert!(saved[0].paper);
+    assert!(fake.settled.lock().expect("鎖未中毒").is_empty());
     assert!(overlap.calls.lock().expect("鎖未中毒").is_empty());
 }
