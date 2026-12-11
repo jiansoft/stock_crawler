@@ -7,6 +7,7 @@ use tokio::sync::Mutex;
 use tokio::time::Instant;
 
 use crate::app::notify::{AlertSender, HoldingsSender, ROUTED_TOPICS_ENV, is_routed};
+use crate::core::logging::failure_streak::FailureStreak;
 use crate::core::notify_topic::{Audience, Topic};
 use crate::domain::notify::{NotifyRoute, NotifyRouteRepository};
 use crate::infra::database::repository::notify_route::PgNotifyRouteRepository;
@@ -27,6 +28,8 @@ struct CacheState {
 #[derive(Default)]
 pub struct SystemRouteCache {
     state: Mutex<CacheState>,
+    /// 連續刷新失敗的次數，避免資料庫停機時每 5 分鐘洗一行日誌。
+    failures: FailureStreak,
 }
 
 impl SystemRouteCache {
@@ -59,15 +62,30 @@ impl SystemRouteCache {
             )
             .await
             {
-                Ok(Ok(routes)) => state.snapshot = Some(routes.into_iter().collect()),
-                Ok(Err(error)) => tracing::warn!("系統通知路由刷新失敗，沿用快取：{error:#}"),
-                Err(_) => tracing::warn!("系統通知路由刷新逾時，沿用快取"),
+                Ok(Ok(routes)) => {
+                    state.snapshot = Some(routes.into_iter().collect());
+                    let failed = self.failures.recover();
+                    if failed > 0 {
+                        tracing::info!("系統通知路由刷新已恢復，之前連續失敗 {failed} 次");
+                    }
+                }
+                Ok(Err(error)) => self.log_refresh_failure(&format!("{error:#}")),
+                Err(_) => self.log_refresh_failure("逾時"),
             }
         }
         state
             .snapshot
             .as_ref()
             .map(|snapshot| snapshot.get(topic.code()).cloned().unwrap_or_default())
+    }
+
+    /// 一段連續失敗只有第一次記 warn，其餘記 debug。
+    fn log_refresh_failure(&self, why: &str) {
+        if self.failures.fail() {
+            tracing::warn!("系統通知路由刷新失敗，沿用快取：{why}");
+        } else {
+            tracing::debug!("系統通知路由刷新仍失敗，沿用快取：{why}");
+        }
     }
 }
 

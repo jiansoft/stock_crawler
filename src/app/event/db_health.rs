@@ -21,7 +21,7 @@ use anyhow::Result;
 use once_cell::sync::Lazy;
 
 use crate::{
-    core::alert,
+    core::{alert, logging::failure_streak::FailureStreak},
     infra::database::server_status::{self, ServerStatus},
 };
 
@@ -175,6 +175,9 @@ fn restart_message(previous: TaipeiDateTime, status: &ServerStatus) -> String {
     )
 }
 
+/// 連續探測失敗次數，決定日誌等級。
+static FAILURES: FailureStreak = FailureStreak::new();
+
 /// 探測狀態。只存在行程記憶體：服務重啟後第一次探測只記下啟動時間。
 static WATCH: Lazy<Mutex<Watch>> = Lazy::new(|| Mutex::new(Watch::default()));
 
@@ -187,8 +190,13 @@ pub async fn execute() -> Result<()> {
     let probe = server_status::probe(PROBE_TIMEOUT)
         .await
         .map_err(|why| format!("{why:#}"));
-    if let Err(why) = &probe {
-        tracing::warn!("資料庫健康檢查：連不上：{why}");
+    match &probe {
+        Ok(_) => {
+            FAILURES.recover();
+        }
+        // 停機期間每 5 分鐘一次：只有第一次記 warn，之後由每小時一次的告警留紀錄。
+        Err(why) if FAILURES.fail() => tracing::warn!("資料庫健康檢查：連不上：{why}"),
+        Err(why) => tracing::debug!("資料庫健康檢查：仍連不上：{why}"),
     }
     let now = TaipeiDateTime::now().datetime();
     let notice = match WATCH.lock() {
@@ -203,6 +211,13 @@ pub async fn execute() -> Result<()> {
         alert::notify_system(alert::Topic::SystemDbHealth, notice.title, &notice.message).await;
     }
     Ok(())
+}
+
+/// 最近一次探測是否連得上資料庫；還沒探測成功過時為 `false`。
+pub fn is_up() -> bool {
+    WATCH
+        .lock()
+        .is_ok_and(|watch| watch.failures == 0 && watch.started_at.is_some())
 }
 
 /// 當日資料庫可用性彙總，附在 23:30 主機健康彙總後面；當天沒有探測紀錄時為 `None`。

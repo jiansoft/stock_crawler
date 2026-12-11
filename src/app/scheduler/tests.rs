@@ -253,3 +253,59 @@ async fn market_peer_warmup_fills_shared_cache() {
     .await
     .expect("預熱後命中快取");
 }
+
+/// 停機恢復後補跑的任務：提醒、通知與每日重算要補；隔天會自己補上的採集、盤中監控與收盤匯總不補。
+#[test]
+fn catch_up_jobs_are_daily_one_shots() {
+    let catch_up: Vec<&str> = jobs::definitions()
+        .iter()
+        .filter(|job| job.catch_up)
+        .map(|job| job.name)
+        .collect();
+    for name in [
+        "計算各期間年化報酬率(CAGR)",
+        "提醒本日持股股利發放",
+        "檢查收盤資料完整性",
+        "策略換股通知",
+        "資料健康週報",
+    ] {
+        assert!(catch_up.contains(&name), "{name}");
+    }
+    for name in [
+        "採集 Yahoo 三大財務報表",
+        "取得每日收盤行情與報價",
+        "監控並提醒股價達高低標",
+        "補齊缺失之年度配息數據",
+        "資料庫健康檢查",
+    ] {
+        assert!(!catch_up.contains(&name), "{name}");
+    }
+}
+
+/// 任務成敗會更新漏跑紀錄：因資料庫連不上失敗的記下來，成功後清掉。
+#[tokio::test]
+async fn run_job_records_outages_for_catch_up() {
+    const NAME: &str = "測試任務-停機補跑";
+    run_job(
+        "0 0 0 1 1 *",
+        NAME,
+        false,
+        Duration::from_secs(1),
+        || async {
+            Err(anyhow::anyhow!(
+                "error communicating with database: refused"
+            ))
+        },
+    )
+    .await;
+    assert!(catch_up::is_missed(NAME));
+    run_job(
+        "0 0 0 1 1 *",
+        NAME,
+        false,
+        Duration::from_secs(1),
+        || async { Ok(()) },
+    )
+    .await;
+    assert!(!catch_up::is_missed(NAME));
+}

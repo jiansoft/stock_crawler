@@ -232,3 +232,15 @@ async fn deliver_reserves_in_database_before_sending() {
     cleanup().await;
     assert_eq!(status, None, "管道不存在時不應佔位");
 }
+
+/// 對帳失敗只計數、不中斷；成功時歸零，下一段失敗重新起算。
+#[test]
+fn reconciliation_log_tracks_failure_streak() {
+    let failures = FailureStreak::new();
+    log_reconciliation(&failures, Err(anyhow::anyhow!("Host is unreachable")));
+    log_reconciliation(&failures, Err(anyhow::anyhow!("Host is unreachable")));
+    assert!(!failures.fail(), "已在連續失敗中");
+    log_reconciliation(&failures, Ok(2));
+    log_reconciliation(&failures, Ok(0));
+    assert_eq!(failures.recover(), 0, "成功後歸零");
+}

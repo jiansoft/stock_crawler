@@ -3,6 +3,7 @@
 use async_trait::async_trait;
 
 use crate::core::alert::{self, SendFailure, Topic};
+use crate::core::logging::failure_streak::FailureStreak;
 use crate::core::notify_topic::Audience;
 use crate::domain::notify::{DeliveryOutcome, NotifyDeliveryRepository, NotifyRoute};
 use crate::infra::database;
@@ -93,19 +94,33 @@ pub async fn deliver_with(
 /// 背景對帳每五分鐘處理逾時 pending，啟動時也立即執行一次。
 pub fn spawn_reconciliation() {
     tokio::spawn(async {
+        let failures = FailureStreak::new();
         let mut timer = tokio::time::interval(std::time::Duration::from_secs(300));
         loop {
             timer.tick().await;
             let store = PgNotifyDeliveryRepository {
                 pool: database::get_connection().clone(),
             };
-            match store.reconcile_pending().await {
-                Ok(count) if count > 0 => tracing::info!(count, "通知逾時佔位已轉為 unknown"),
-                Ok(_) => {}
-                Err(error) => tracing::warn!("通知送達對帳失敗：{error:#}"),
-            }
+            log_reconciliation(&failures, store.reconcile_pending().await);
         }
     });
+}
+
+/// 記錄一輪對帳的結果：資料庫停機時每輪都會失敗，只有開始失敗與恢復時記 warn／info，其餘記 debug。
+fn log_reconciliation(failures: &FailureStreak, result: anyhow::Result<u64>) {
+    match result {
+        Ok(count) => {
+            let failed = failures.recover();
+            if failed > 0 {
+                tracing::info!("通知送達對帳已恢復，之前連續失敗 {failed} 次");
+            }
+            if count > 0 {
+                tracing::info!(count, "通知逾時佔位已轉為 unknown");
+            }
+        }
+        Err(error) if failures.fail() => tracing::warn!("通知送達對帳失敗：{error:#}"),
+        Err(error) => tracing::debug!("通知送達對帳仍失敗：{error:#}"),
+    }
 }
 
 #[cfg(test)]
