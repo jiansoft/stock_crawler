@@ -241,6 +241,7 @@ fn strategy_lines_rank_holdings_by_return() {
             },
             settlement: None,
         }],
+        papers: Vec::new(),
         edges: Vec::new(),
     };
     assert_eq!(
@@ -332,6 +333,7 @@ fn strategy_lines_append_edge_check() {
     }];
     let mut section = StrategySection {
         positions: Vec::new(),
+        papers: Vec::new(),
         edges: edges.clone(),
     };
     assert_eq!(lines(&section), weekly_lines(&edges));

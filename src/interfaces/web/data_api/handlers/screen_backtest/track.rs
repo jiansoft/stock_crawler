@@ -230,6 +230,7 @@ pub(super) fn track(
             etf_weight: record.etf_weight,
             cash: record.cash,
             market_filtered: record.market_filtered,
+            paper: record.paper,
             holdings,
             strategy_return: strategy_return.map(round2),
             etf_return: etf_return.map(round2),

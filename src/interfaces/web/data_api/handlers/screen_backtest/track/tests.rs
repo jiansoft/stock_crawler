@@ -36,6 +36,7 @@ fn record(date: Date, holdings: Vec<RecordedHolding>, cash: f64) -> StrategyReba
         etf_weight: 50,
         cash,
         market_filtered: false,
+        paper: false,
         holdings,
     }
 }

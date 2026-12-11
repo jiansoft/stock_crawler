@@ -33,6 +33,8 @@ pub(crate) struct StrategyTrackPeriod {
     pub(crate) cash: f64,
     /// 大盤濾網沒過、策略部位空手。
     pub(crate) market_filtered: bool,
+    /// 紙上追蹤：換股當天這個策略沒有開通知，只有記錄。
+    pub(crate) paper: bool,
     /// 換股當天通知的持股。
     pub(crate) holdings: Vec<StrategyTrackHolding>,
     /// 策略部位的報酬（%，依權重、現金報酬 0、未扣成本）；換股當天或查不到日線為 `null`。

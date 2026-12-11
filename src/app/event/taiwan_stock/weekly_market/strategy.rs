@@ -1,11 +1,12 @@
 //! 每週市場摘要的策略一段：有設定策略換股通知的條件（見 [`super::super::strategy_alert`]）時，列出
 //! 這一期換股日、本期至今的報酬與 0050 對照，以及表現最好、最差的幾檔持股；另附最近一次策略優勢滾動
-//! 檢查（見 [`super::super::strategy_edge`]）的近期與全期數字。
+//! 檢查（見 [`super::super::strategy_edge`]）的近期與全期數字。不通知的具名策略（紙上追蹤）不跑回測，
+//! 只依換股紀錄列出累積報酬的排行。
 
 use super::TOP;
 use crate::app::{
     event::taiwan_stock::{
-        strategy_alert::{NAME_ENV, QUERY_ENV, TrackedStrategy, alert_strategies},
+        strategy_alert::{NAME_ENV, QUERY_ENV, TrackedStrategy, tracked_strategies},
         strategy_edge::{self, EdgeRecord},
     },
     ports::{self, StrategyGateway, StrategyHolding, StrategyRebalance, StrategySettlement},
@@ -16,6 +17,8 @@ use crate::core::util::datetime::today;
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct StrategySection {
     pub(super) positions: Vec<StrategyPosition>,
+    /// 紙上追蹤的策略，依累積報酬減 0050 由大到小。
+    pub(super) papers: Vec<PaperTrack>,
     pub(super) edges: Vec<EdgeRecord>,
 }
 
@@ -25,6 +28,13 @@ pub(super) struct StrategyPosition {
     pub(super) name: String,
     pub(super) rebalance: StrategyRebalance,
     pub(super) settlement: Option<StrategySettlement>,
+}
+
+/// 一個紙上追蹤策略的累積表現。
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct PaperTrack {
+    pub(super) name: String,
+    pub(super) settlement: StrategySettlement,
 }
 
 /// 讀取具名策略與環境變數條件；資料來源失敗只略過持股段，仍保留優勢段。
@@ -54,19 +64,28 @@ async fn load_section(
         tracing::warn!("每週市場摘要：讀取具名策略失敗：{error:#}");
         Vec::new()
     });
-    let strategies = alert_strategies(presets, env_query, env_name);
-    let positions = if strategies.is_empty() {
-        Vec::new()
+    let (alerting, paper): (Vec<_>, Vec<_>) = tracked_strategies(presets, env_query, env_name)
+        .into_iter()
+        .partition(|strategy| strategy.alert);
+    let (positions, papers) = if alerting.is_empty() && paper.is_empty() {
+        (Vec::new(), Vec::new())
     } else {
         match gateway {
-            Ok(gateway) => load_positions(gateway.as_ref(), &strategies, today).await,
+            Ok(gateway) => (
+                load_positions(gateway.as_ref(), &alerting, today).await,
+                load_papers(gateway.as_ref(), paper, today).await,
+            ),
             Err(error) => {
                 tracing::warn!("每週市場摘要：策略 gateway 無法使用：{error:#}");
-                Vec::new()
+                (Vec::new(), Vec::new())
             }
         }
     };
-    (!positions.is_empty() || !edges.is_empty()).then_some(StrategySection { positions, edges })
+    (!positions.is_empty() || !papers.is_empty() || !edges.is_empty()).then_some(StrategySection {
+        positions,
+        papers,
+        edges,
+    })
 }
 
 /// 逐一取得策略持股與截至報告日的實盤；回測失敗略過該段，結算失敗僅略過累積行。
@@ -85,23 +104,13 @@ async fn load_positions(
                 continue;
             }
         };
-        // settlement 只讀取 date 之前的紀錄；加一天納入報告日當天的換股，行情仍封頂於今天。
         // 未命名環境策略的換股紀錄以 QUERY_ENV 為鍵，沿用換股通知的命名規則。
         let record_name = if strategy.name.is_empty() {
             QUERY_ENV
         } else {
             &strategy.name
         };
-        let settlement = match gateway
-            .settlement(record_name, today.tomorrow().ok().unwrap_or(today))
-            .await
-        {
-            Ok(settlement) => settlement,
-            Err(error) => {
-                tracing::warn!("每週市場摘要：{} 實盤結算失敗：{error:#}", strategy.name);
-                None
-            }
-        };
+        let settlement = settle(gateway, record_name, today).await;
         positions.push(StrategyPosition {
             name: strategy.name.clone(),
             rebalance,
@@ -109,6 +118,49 @@ async fn load_positions(
         });
     }
     positions
+}
+
+/// 截至報告日的實盤累積；沒有紀錄或結算失敗為 `None`（失敗記警告）。
+async fn settle(
+    gateway: &dyn StrategyGateway,
+    name: &str,
+    today: jiff::civil::Date,
+) -> Option<StrategySettlement> {
+    // settlement 只讀取 date 之前的紀錄；加一天納入報告日當天的換股，行情仍封頂於今天。
+    gateway
+        .settlement(name, today.tomorrow().ok().unwrap_or(today))
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!("每週市場摘要：{name} 實盤結算失敗：{error:#}");
+            None
+        })
+}
+
+/// 紙上追蹤策略的累積表現，依累積報酬減 0050 由大到小（缺數字的排最後）；還沒有紀錄的不列。
+async fn load_papers(
+    gateway: &dyn StrategyGateway,
+    strategies: Vec<TrackedStrategy>,
+    today: jiff::civil::Date,
+) -> Vec<PaperTrack> {
+    let mut papers = Vec::new();
+    for strategy in strategies {
+        if let Some(settlement) = settle(gateway, &strategy.name, today).await {
+            papers.push(PaperTrack {
+                name: strategy.name,
+                settlement,
+            });
+        }
+    }
+    papers.sort_by(|a, b| excess(&b.settlement).total_cmp(&excess(&a.settlement)));
+    papers
+}
+
+/// 累積報酬減 0050（百分點）；缺數字視為最差。
+fn excess(settlement: &StrategySettlement) -> f64 {
+    settlement
+        .cumulative_return
+        .zip(settlement.etf_cumulative_return)
+        .map_or(f64::NEG_INFINITY, |(strategy, etf)| strategy - etf)
 }
 
 /// 報酬文字（帶正負號、兩位小數）；沒有為「—」。
@@ -146,6 +198,20 @@ pub(super) fn lines(section: &StrategySection) -> Vec<String> {
                 percent(settlement.etf_cumulative_return)
             ));
         }
+    }
+    if !section.papers.is_empty() {
+        lines.push(String::new());
+        lines.push("紙上追蹤累積（不通知，未扣成本）".to_owned());
+        lines.extend(section.papers.iter().map(|paper| {
+            format!(
+                "• {}：{}（0050 {}，{} 起 {} 期）",
+                paper.name,
+                percent(paper.settlement.cumulative_return),
+                percent(paper.settlement.etf_cumulative_return),
+                paper.settlement.tracked_from,
+                paper.settlement.periods
+            )
+        }));
     }
     lines.extend(strategy_edge::weekly_lines(&section.edges));
     lines

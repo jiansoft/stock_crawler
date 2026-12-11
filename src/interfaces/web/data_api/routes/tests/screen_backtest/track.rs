@@ -73,11 +73,11 @@ async fn strategy_track_follows_recorded_rebalances() {
     .expect("種入日線");
     sqlx::query(
         "INSERT INTO strategy_rebalance
-             (preset_name, date, query, hold_days, etf_weight, cash, market_filtered, symbols, names, weights)
+             (preset_name, date, query, hold_days, etf_weight, cash, market_filtered, symbols, names, weights, paper)
          VALUES ($1, '1996-05-01', 'from=1996-01-02', 20, 50, 10, false,
-                 ARRAY['79979KA', '79979KB'], ARRAY['甲', NULL], ARRAY[60, 30]::float8[]),
+                 ARRAY['79979KA', '79979KB'], ARRAY['甲', NULL], ARRAY[60, 30]::float8[], true),
                 ($1, '1996-05-15', 'from=1996-01-02', 20, 50, 0, false,
-                 ARRAY['79979KA'], ARRAY['甲'], ARRAY[100]::float8[])",
+                 ARRAY['79979KA'], ARRAY['甲'], ARRAY[100]::float8[], false)",
     )
     .bind(PRESET)
     .execute(pool)
@@ -90,6 +90,7 @@ async fn strategy_track_follows_recorded_rebalances() {
     let first = &json["periods"][0];
     assert_eq!(first["end"], "1996-05-15");
     assert_eq!(first["ongoing"], false);
+    assert_eq!(first["paper"], true);
     assert_eq!(first["holdings"][0]["name"], "甲");
     assert!(first["holdings"][1]["name"].is_null());
     assert_eq!(first["holdings"][0]["return_percent"], 10.0);
@@ -99,6 +100,7 @@ async fn strategy_track_follows_recorded_rebalances() {
     assert_eq!(first["portfolio_return"], 2.5);
     let second = &json["periods"][1];
     assert_eq!(second["ongoing"], true);
+    assert_eq!(second["paper"], false);
     assert_eq!(second["strategy_return"], 10.0);
     assert!(json["cumulative_return"].is_number(), "{json}");
 
