@@ -32,12 +32,17 @@ fn backtest_sql_variants_are_well_formed() {
     assert!(BACKTEST_SQL.contains("AS candidate_trade_values"));
     assert!(BACKTEST_SQL.contains("AS hold_trade_values"));
     assert!(BACKTEST_SQL.contains("NOT si.name = ANY($18)"));
-    assert!(BACKTEST_SQL.contains("$19::float8 IS NULL OR rv.revenue_yoy >= $19"));
-    assert!(BACKTEST_SQL.contains("$20::smallint IS NULL OR rv.revenue_yoy_streak >= $20"));
-    assert!(BACKTEST_SQL.contains("$21::float8 IS NULL OR rv.revenue_yoy_3m >= $21"));
+    assert!(BACKTEST_SQL.contains("$19::float8 IS NULL OR COALESCE(rv.revenue_yoy >= $19, FALSE)"));
+    assert!(
+        BACKTEST_SQL
+            .contains("$20::smallint IS NULL OR COALESCE(rv.revenue_yoy_streak >= $20, FALSE)")
+    );
+    assert!(
+        BACKTEST_SQL.contains("$21::float8 IS NULL OR COALESCE(rv.revenue_yoy_3m >= $21, FALSE)")
+    );
     assert!(BACKTEST_SQL.contains("$22::float8 IS NULL OR fs.earnings_per_share >= $22"));
     assert!(BACKTEST_SQL.contains("$23::float8 IS NULL OR fs.return_on_equity >= $23"));
-    assert!(BACKTEST_SQL.contains("HAVING MAX(ord) >= u.revenue_ord - 2"));
+    assert!(BACKTEST_SQL.contains("rv.target = u.revenue_ord"));
     assert!(BACKTEST_SQL.contains("ELSE make_date(fs.year::int + 1, 4, 1)"));
     assert!(BACKTEST_SQL.contains("$24::float8 IS NULL OR ym.gross_margin >= $24"));
     assert!(BACKTEST_SQL.contains("$25::float8 IS NULL OR ym.operating_margin >= $25"));
@@ -45,11 +50,16 @@ fn backtest_sql_variants_are_well_formed() {
     assert!(BACKTEST_SQL.contains("$27::float8 IS NULL OR bs.debt_ratio <= $27"));
     assert!(BACKTEST_SQL.contains("NOT $28::bool OR rr.is_record IS TRUE"));
     assert!(BACKTEST_SQL.contains("rr.month = rv.latest_month"));
-    assert!(BACKTEST_SQL.contains("$29::float8 IS NULL OR rv.monthly_revenue >= $29"));
-    assert!(BACKTEST_SQL.contains("MAX(monthly) FILTER (WHERE rn = 1) AS monthly_revenue"));
-    assert!(BACKTEST_SQL.contains("NOT $30::bool OR cf.free_cash_flow_ttm > 0"));
-    assert!(BACKTEST_SQL.contains("WHEN COUNT(c.free_cash_flow) = 4 THEN SUM(c.free_cash_flow)"));
-    assert!(BACKTEST_SQL.contains("BETWEEN latest.ord - 3 AND latest.ord"));
+    assert!(
+        BACKTEST_SQL.contains("$29::float8 IS NULL OR COALESCE(rv.monthly_revenue >= $29, FALSE)")
+    );
+    assert!(BACKTEST_SQL.contains("m.monthly AS monthly_revenue"));
+    assert!(BACKTEST_SQL.contains("NOT $30::bool OR COALESCE(cf.free_cash_flow_ttm > 0, FALSE)"));
+    assert!(
+        BACKTEST_SQL
+            .contains("WHEN COUNT(free_cash_flow) OVER w = 4 THEN SUM(free_cash_flow) OVER w")
+    );
+    assert!(BACKTEST_SQL.contains("cf.target = pq.ord AND pq.date_ord - cf.ord <= 3"));
     assert!(BACKTEST_SQL.contains("$31::float8 IS NULL OR qv.pe <= $31"));
     assert!(BACKTEST_SQL.contains("$32::float8 IS NULL OR qv.pb <= $32"));
     assert!(BACKTEST_SQL.contains("CASE WHEN q.\"PriceEarningRatio\" > 0 THEN"));
@@ -87,10 +97,9 @@ fn backtest_sql_variants_are_well_formed() {
     assert!(BACKTEST_SQL.contains("profit_streak AS MATERIALIZED ("));
     assert!(BACKTEST_SQL.contains("ps.yr = pq.ord / 4 - 1"));
     assert!(BACKTEST_SQL.contains("COALESCE(mc.market_cap >= $54 * 100000, FALSE)"));
-    assert!(BACKTEST_SQL.contains("COALESCE(mc.market_cap / rt.ttm <= $62, FALSE)"));
+    assert!(BACKTEST_SQL.contains("COALESCE(mc.market_cap / rv.revenue_ttm <= $62, FALSE)"));
     assert!(BACKTEST_SQL.contains("COALESCE(nm.avg_net_margin >= $63, FALSE)"));
-    assert!(BACKTEST_SQL.contains("revenue_ttm AS MATERIALIZED ("));
-    assert!(BACKTEST_SQL.contains("rt.target = u.revenue_ord"));
+    assert!(BACKTEST_SQL.contains("revenue_asof AS MATERIALIZED ("));
     assert!(BACKTEST_SQL.contains("AND make_date(i.fiscal_year + 1, 4, 1) <= u.date"));
     assert!(BACKTEST_SQL.contains("COALESCE(ps.profit_years >= $55, FALSE)"));
     // 神奇公式：只算起日前兩年以後、四季相連的營業利益；換股日對上已過法定期限的同一季。
@@ -132,7 +141,10 @@ fn backtest_sql_variants_are_well_formed() {
     assert!(BACKTEST_SQL.contains("dg.growth_years >= $46"));
     assert!(BACKTEST_SQL.contains("),\ndividend_growth AS MATERIALIZED ("));
     assert!(BACKTEST_SQL.contains("dg.yr = EXTRACT(YEAR FROM u.date)::int - 1"));
-    assert!(BACKTEST_SQL.contains("LEAD(yoy) OVER (ORDER BY ord DESC) AS prev_yoy"));
+    assert!(
+        BACKTEST_SQL
+            .contains("yoy <= LAG(yoy) OVER by_month OR LAG(ord) OVER by_month <> ord - 1, TRUE)")
+    );
     assert!(BACKTEST_SQL.contains(") >= $40)"));
     assert!(BACKTEST_SQL.contains("dv.dividend_yield >= $41"));
     assert!(BACKTEST_SQL.contains("dv.fill_rate >= $42"));
