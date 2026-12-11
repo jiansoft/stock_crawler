@@ -21,6 +21,9 @@
 //!   以交易所除權除息計算結果表的開盤競價基準，重算 `MANUAL_EX_RIGHT_CHANGE_FROM`～
 //!   `MANUAL_EX_RIGHT_CHANGE_TO`（預設 [`MANUAL_EX_RIGHT_CHANGE_FROM`] 至今天）除權息日為 0 的漲跌與
 //!   漲跌幅，並同步調整市場廣度統計表的漲跌家數；按年請求，重跑安全。
+//! - `test_backfill_total_return_index`：
+//!   依 `MANUAL_TOTAL_RETURN_FROM`～`MANUAL_TOTAL_RETURN_TO`（預設 2003-01-02 至今天）回補加權報酬指數
+//!   （`index` 表 `TAIEX_TR`），每月一次請求、間隔 3 秒；已存在的列不改值，重跑安全。
 
 use crate::core::util::datetime::today;
 use jiff::civil::Date;
@@ -317,4 +320,35 @@ async fn test_backfill_ex_right_changes() {
         .await
         .expect("manual ex-right change backfill failed");
     println!("除權息日漲跌修正 {from}～{to}：{summary:?}");
+}
+
+/// 回補加權報酬指數（`index` 表 `TAIEX_TR`）。
+///
+/// **會寫入 `index` 表**；stock_go 的 `index` join 必須先部署 `category = 'TAIEX'` 條件。
+/// 起訖日可用 `MANUAL_TOTAL_RETURN_FROM`／`MANUAL_TOTAL_RETURN_TO` 覆寫（預設 2003-01-02 至今天），
+/// 每月一次請求、間隔 3 秒，全部約 290 個月、15 分鐘；中途失敗可從失敗的月份重跑。
+///
+/// 執行範例：
+/// `cargo test app::manual_backfill::quote::test_backfill_total_return_index -- --ignored --nocapture`
+#[tokio::test]
+#[ignore]
+async fn test_backfill_total_return_index() {
+    dotenvy::dotenv().ok();
+    let date = |name: &str, default: Date| match std::env::var(name) {
+        Ok(raw) => {
+            Date::strptime("%Y-%m-%d", &raw).unwrap_or_else(|_| panic!("{name} 格式錯誤：{raw}"))
+        }
+        Err(_) => default,
+    };
+    let from = date("MANUAL_TOTAL_RETURN_FROM", jiff::civil::date(2003, 1, 2));
+    let to = date("MANUAL_TOTAL_RETURN_TO", today());
+
+    let written = crate::app::backfill::total_return_index::backfill(
+        from,
+        to,
+        std::time::Duration::from_secs(3),
+    )
+    .await
+    .expect("manual total return index backfill failed");
+    println!("加權報酬指數回補 {from}～{to}：寫入 {written} 列");
 }

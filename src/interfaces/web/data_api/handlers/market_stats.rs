@@ -101,7 +101,8 @@ pub(crate) async fn market_index_history(
     // `'TAIEX'` 是程式內固定字面值（契約規定），不是呼叫端輸入；
     // `index-date_category-uidx` 以 (date, category) 為鍵，P0-4 已驗證此
     // 查詢走索引反向掃描（0.06ms）。`$1/$2` 為 NULL 時代表不限制區間。
-    let rows: Result<Vec<IndexPointRow>, _> = sqlx::query_as(r#"SELECT "date", index, change, trade_value, "transaction", trading_volume FROM index WHERE category = 'TAIEX' AND ($1::date IS NULL OR "date" >= $1) AND ($2::date IS NULL OR "date" <= $2) ORDER BY "date" DESC LIMIT $3"#).bind(from.map(ToSqlx::to_sqlx)).bind(to.map(ToSqlx::to_sqlx)).bind(i64::from(limit)).fetch_all(database::get_connection()).await;
+    // 報酬指數（`TAIEX_TR`）以同一索引逐日 join，沒有的日子為 NULL。
+    let rows: Result<Vec<IndexPointRow>, _> = sqlx::query_as(r#"SELECT i."date", i.index, i.change, i.trade_value, i."transaction", i.trading_volume, tr.index AS total_return_index FROM index i LEFT JOIN index tr ON tr.category = 'TAIEX_TR' AND tr."date" = i."date" WHERE i.category = 'TAIEX' AND ($1::date IS NULL OR i."date" >= $1) AND ($2::date IS NULL OR i."date" <= $2) ORDER BY i."date" DESC LIMIT $3"#).bind(from.map(ToSqlx::to_sqlx)).bind(to.map(ToSqlx::to_sqlx)).bind(i64::from(limit)).fetch_all(database::get_connection()).await;
     match rows {
         Ok(rows) => {
             // 清單固定新到舊（§3.1），第一筆即最新一筆；空清單時
@@ -229,6 +230,8 @@ struct IndexPointRow {
     transaction: Option<Decimal>,
     /// 成交股數。
     trading_volume: Option<Decimal>,
+    /// 同一天的加權報酬指數；沒有資料時為 `None`。
+    total_return_index: Option<Decimal>,
 }
 
 impl From<IndexPointRow> for MarketIndexPoint {
@@ -243,6 +246,7 @@ impl From<IndexPointRow> for MarketIndexPoint {
             trade_value: convert(row.trade_value, "trade_value"),
             transaction: convert(row.transaction, "transaction"),
             trading_volume: convert(row.trading_volume, "trading_volume"),
+            total_return_index: convert(row.total_return_index, "total_return_index"),
         }
     }
 }

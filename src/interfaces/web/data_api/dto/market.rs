@@ -133,6 +133,9 @@ pub(crate) struct MarketIndexPoint {
     pub(crate) transaction: Option<f64>,
     /// 成交股數。
     pub(crate) trading_volume: Option<f64>,
+    /// 同一天的發行量加權股價報酬指數（成分股現金股利再投入，2003-01-02 起）；比較含息績效時用它，
+    /// 沒有資料時為 `null`。
+    pub(crate) total_return_index: Option<f64>,
 }
 
 /// 大盤指數歷史的成功回應（§3.4 envelope）。

@@ -187,7 +187,8 @@ impl Share {
         let mut degraded: Vec<&'static str> = Vec::new();
 
         let index_repo = PgMarketIndexRepository::new();
-        match index_repo.fetch_latest(30).await {
+        // 快取只放加權指數；報酬指數（TAIEX_TR）不進快取。
+        match index_repo.fetch_latest("TAIEX", 30).await {
             Ok(indices) => self.replace_indices_cache(indices),
             Err(why) => {
                 tracing::error!("Failed to fetch indices because {:?}", why);
