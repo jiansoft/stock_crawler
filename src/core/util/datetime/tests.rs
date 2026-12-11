@@ -113,6 +113,19 @@ fn test_eps_report_quarter_targets_for_listed_and_otc_by_date() {
     );
 }
 
+/// 前一季：年內往前一季，Q1 退到去年 Q4。
+#[test]
+fn report_quarter_previous_crosses_year() {
+    assert_eq!(
+        ReportQuarter::new(2026, Quarter::Q3).previous(),
+        ReportQuarter::new(2026, Quarter::Q2)
+    );
+    assert_eq!(
+        ReportQuarter::new(2026, Quarter::Q1).previous(),
+        ReportQuarter::new(2025, Quarter::Q4)
+    );
+}
+
 /// 驗證 Yahoo 補欄位流程仍維持較保守的截止日前預抓視窗。
 #[test]
 fn test_backfill_report_quarter_targets_for_listed_and_otc_by_date() {

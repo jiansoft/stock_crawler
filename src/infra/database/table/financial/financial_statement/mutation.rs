@@ -4,7 +4,55 @@ use anyhow::{Result, anyhow};
 use sqlx::{QueryBuilder, postgres::PgQueryResult};
 
 use super::FinancialStatement;
-use crate::infra::database;
+use crate::{
+    core::{declare::Quarter, util::datetime::ReportQuarter},
+    infra::database,
+};
+
+/// 以同季三大報表校正誤植成前一季的每股淨值與 EPS。
+///
+/// 判斷依據是每股淨值與前一季完全相同、且與資產負債表不同；EPS 只有也與前一季相同時才改，
+/// 已由官方季報寫入的 EPS 不動。
+const REPAIR_LAGGING_PER_SHARE_SQL: &str = r#"
+UPDATE financial_statement AS f
+SET net_asset_value_per_share = b.book_value_per_share,
+    earnings_per_share = CASE
+        WHEN f.earnings_per_share = p.earnings_per_share AND i.eps IS NOT NULL THEN i.eps
+        ELSE f.earnings_per_share
+    END,
+    updated_time = now()
+FROM financial_statement AS p
+JOIN balance_sheet AS b
+    ON b.stock_symbol = p.security_code
+    AND b.fiscal_year = $1 AND b.quarter = $2
+    AND b.period_type = 'single' AND b.source = 'yahoo'
+LEFT JOIN income_statement AS i
+    ON i.stock_symbol = p.security_code
+    AND i.fiscal_year = $1 AND i.quarter = $2
+    AND i.period_type = 'single' AND i.source = 'yahoo'
+WHERE f.year = $1 AND f.quarter = $2
+    AND p.security_code = f.security_code
+    AND p.year = $3 AND p.quarter = $4
+    AND f.net_asset_value_per_share = p.net_asset_value_per_share
+    AND b.book_value_per_share <> 0
+    AND b.book_value_per_share <> f.net_asset_value_per_share
+"#;
+
+/// 校正誤植成前一季數值的每股淨值與 EPS，回傳校正的列數。
+///
+/// # Errors
+/// SQL 執行失敗時回傳錯誤。
+pub async fn repair_lagging_per_share(year: i32, quarter: Quarter) -> Result<u64> {
+    let previous = ReportQuarter::new(year, quarter).previous();
+    let result = sqlx::query(REPAIR_LAGGING_PER_SHARE_SQL)
+        .bind(year)
+        .bind(quarter.to_string())
+        .bind(previous.year)
+        .bind(previous.quarter.to_string())
+        .execute(database::get_connection())
+        .await?;
+    Ok(result.rows_affected())
+}
 
 impl FinancialStatement {
     /// 新增或更新單筆財報資料（以 `security_code + year + quarter` 為鍵）。

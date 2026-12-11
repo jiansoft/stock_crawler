@@ -235,6 +235,75 @@ async fn fill_from_yahoo_profile_skips_profiles_of_another_quarter() {
     cleanup().await;
 }
 
+/// Yahoo 標題已是目標季、每股淨值與 EPS 卻和前一季完全相同：不寫入、不設完成旗標。
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "integration-tests"),
+    ignore = "需要外部服務（PostgreSQL/Redis），請加 --features integration-tests 執行"
+)]
+async fn fill_from_yahoo_profile_skips_values_copied_from_previous_quarter() {
+    dotenvy::dotenv().ok();
+    if database::ping().await.is_err() || CLIENT.ping().await.is_err() {
+        println!(
+            "跳過 fill_from_yahoo_profile_skips_values_copied_from_previous_quarter：無資料庫或 Redis 連接"
+        );
+        return;
+    }
+    cleanup().await;
+    sqlx::query(
+        r#"INSERT INTO stocks ("SecurityCode", "Name", stock_symbol, stock_exchange_market_id, "SuspendListing") VALUES ($1, 'profile 前一季測試', $1, 2, false)"#,
+    )
+    .bind(SYMBOL_C)
+    .execute(database::get_connection())
+    .await
+    .expect("種入股票主檔");
+    let repo = PgFinancialRepository::new();
+    let previous = FinancialStatement {
+        year: 2019,
+        quarter: "Q4".to_owned(),
+        ..zero_statement(SYMBOL_C)
+    };
+    let target = FinancialStatement {
+        net_asset_value_per_share: Decimal::ZERO,
+        earnings_per_share: dec!(2.5),
+        ..zero_statement(SYMBOL_C)
+    };
+    repo.batch_save_financial_statements(&[previous, target])
+        .await
+        .expect("種入假代號財報");
+    let fetch = |symbol: String| async move {
+        Ok(yahoo::profile::Profile {
+            quarter: "Q1".to_owned(),
+            stock_symbol: symbol,
+            net_asset_value_per_share: dec!(30),
+            earnings_per_share: dec!(2),
+            return_on_equity: dec!(6),
+            return_on_assets: dec!(4),
+            year: 2020,
+            ..yahoo::profile::Profile::default()
+        })
+    };
+
+    let saved = fill_from_yahoo_profile(&repo, REPORT, pending_rows(&repo).await, &fetch)
+        .await
+        .expect("fill_from_yahoo_profile");
+    let pending = pending_rows(&repo).await;
+    let cached = CLIENT
+        .get_bool(&success_cache_key(SYMBOL_C))
+        .await
+        .unwrap_or(false);
+    cleanup().await;
+
+    assert_eq!(saved, 0);
+    assert_eq!(pending.len(), 1, "目標季仍待補");
+    assert_eq!(
+        pending[0].earnings_per_share,
+        dec!(2.5),
+        "官方 EPS 不被覆寫"
+    );
+    assert!(!cached, "不設完成旗標");
+}
+
 #[tokio::test]
 #[ignore]
 async fn test_execute() {
