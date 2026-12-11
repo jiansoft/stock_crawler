@@ -43,6 +43,7 @@ pub mod portfolio_target;
 pub mod quote;
 pub mod relative_strength;
 pub mod risk_metric;
+pub mod screen_factor;
 pub mod stock;
 pub mod strategy_preset;
 pub mod strategy_rebalance;

@@ -201,6 +201,12 @@ pub(crate) async fn aggregate(date: Date) -> Result<()> {
         Err(why) => tracing::error!("寫入股價淨值比分位失敗: {why:#}"),
     }
 
+    // 選股因子只供條件選股回測加速，失敗只記錄；沒有資料時回測會當場計算
+    match calculation::screen_factor::calculate_screen_factors(date).await {
+        Ok(count) => tracing::info!("寫入選股因子結束:{count}"),
+        Err(why) => tracing::error!("寫入選股因子失敗: {why:#}"),
+    }
+
     // 清除記憶與Redis內所有的快取
     TTL.clear();
 

@@ -24,6 +24,9 @@
 //! - `test_backfill_pb_percentiles`：
 //!   逐月重算 `MANUAL_PB_PERCENTILE_FROM`～`MANUAL_PB_PERCENTILE_TO`（預設 [`MANUAL_PB_PERCENTILE_FROM`] 至今天）
 //!   每個交易日的股價淨值比分位（`daily_pb_percentile`）；只讀日線，同一段日期整段替換，重跑安全。
+//! - `test_backfill_screen_factors`：
+//!   逐月重算 `MANUAL_SCREEN_FACTOR_FROM`～`MANUAL_SCREEN_FACTOR_TO`（預設 [`MANUAL_RELATIVE_STRENGTH_FROM`] 至
+//!   今天）每個交易日的選股因子（`daily_screen_factor`）；只讀相對強度、日線與融資，同一段日期整段替換，重跑安全。
 //! - `test_rebuild_dividend_fill_events`：
 //!   整批重算除權息填息事件（`dividend_fill_event`），新建表或要立即反映股利修正時用；重跑安全。
 
@@ -404,6 +407,42 @@ async fn test_backfill_pb_percentiles() {
         start = next_month;
     }
     println!("股價淨值比分位回填 {from}～{to}：共 {total} 列");
+}
+
+/// 逐月重算選股因子（`daily_screen_factor`，平常由收盤匯總算最近 10 天）。**會寫入資料庫**；每月一個交易，
+/// 失敗時那個月保留舊資料，重跑安全。
+///
+/// 執行範例：
+/// `MANUAL_SCREEN_FACTOR_FROM=2024-01-01 cargo test app::manual_backfill::derived::test_backfill_screen_factors -- --ignored --nocapture`
+#[tokio::test]
+#[ignore]
+async fn test_backfill_screen_factors() {
+    dotenvy::dotenv().ok();
+
+    let today = today().to_string();
+    let date = |name: &str, default: &str| {
+        let raw = std::env::var(name).unwrap_or_else(|_| default.to_owned());
+        Date::strptime("%Y-%m-%d", &raw).unwrap_or_else(|_| panic!("{name} 格式錯誤：{raw}"))
+    };
+    let from = date("MANUAL_SCREEN_FACTOR_FROM", MANUAL_RELATIVE_STRENGTH_FROM);
+    let to = date("MANUAL_SCREEN_FACTOR_TO", &today);
+    let mut start = from;
+    let mut total = 0;
+    while start <= to {
+        let next_month = start
+            .first_of_month()
+            .checked_add(1.months())
+            .expect("下個月日期合法");
+        let end = next_month.yesterday().expect("月底日期合法").min(to);
+        let count =
+            crate::app::calculation::screen_factor::calculate_screen_factors_between(start, end)
+                .await
+                .unwrap_or_else(|why| panic!("{start}～{end} 選股因子寫入失敗：{why:#}"));
+        total += count;
+        println!("{start}～{end}：{count} 列");
+        start = next_month;
+    }
+    println!("選股因子回填 {from}～{to}：共 {total} 列");
 }
 
 /// 立即整批重算除權息填息事件（`dividend_fill_event`，平常由 05:45 排程執行）。**會寫入資料庫**；
