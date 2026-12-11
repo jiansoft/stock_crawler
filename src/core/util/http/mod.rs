@@ -26,7 +26,7 @@ mod send;
 // 隨機 User-Agent 產生器。
 pub mod user_agent;
 
-pub use big5::{TextForceBig5, get_use_big5};
+pub use big5::{TextForceBig5, get_use_big5, get_use_big5_with_timeout};
 pub use post::{post, post_use_json};
 pub use redact::{redact_secrets, redact_url};
 pub use send::{fail_fast, summarized};
@@ -197,10 +197,32 @@ const MAX_BODY_ATTEMPTS: u32 = 3;
 /// 最多 [`MAX_BODY_ATTEMPTS`] 次，間隔 1、2 秒；body 超過上限不重試，快速失敗模式（[`fail_fast`]）
 /// 交給呼叫端換來源，也不重試。
 async fn get_body(url: &str, max_body_bytes: usize) -> Result<(reqwest::StatusCode, Vec<u8>)> {
+    get_body_with_timeout(url, max_body_bytes, None).await
+}
+
+/// [`get_body`] 並可指定單次請求逾時 `timeout`（`None` 為用戶端預設的 15 秒），給 body 很大、15 秒內
+/// 不一定讀得完的頁面使用。
+async fn get_body_with_timeout(
+    url: &str,
+    max_body_bytes: usize,
+    timeout: Option<Duration>,
+) -> Result<(reqwest::StatusCode, Vec<u8>)> {
     let mut attempt = 0u32;
     loop {
         attempt += 1;
-        let res = get_response(url, None).await?;
+        let res = match timeout {
+            Some(timeout) => {
+                send(
+                    Method::GET,
+                    url,
+                    None,
+                    Some(move |rb: RequestBuilder| rb.timeout(timeout)),
+                    None,
+                )
+                .await?
+            }
+            None => get_response(url, None).await?,
+        };
         let status = res.status();
         match read_limited_body(res, url, max_body_bytes).await {
             Ok(body) => return Ok((status, body)),

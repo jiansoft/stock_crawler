@@ -233,3 +233,21 @@ async fn test_get_live_site() {
         .expect("正式站應可連線");
     assert!(!body.is_empty());
 }
+
+/// Big5 頁面 body 讀到一半斷線也會重送整個請求；指定逾時的版本相同。
+#[tokio::test]
+async fn get_use_big5_retries_when_body_is_cut() {
+    use std::sync::atomic::Ordering;
+
+    let (url, accepted) = spawn_cut_body_server(1, "big5 ascii page body").await;
+    let text = get_use_big5(&url).await.expect("第二次完整回應應成功");
+    assert_eq!(text, "big5 ascii page body");
+    assert_eq!(accepted.load(Ordering::SeqCst), 2, "第一次斷線後應重送一次");
+
+    let (url, accepted) = spawn_cut_body_server(1, "isin roster").await;
+    let text = get_use_big5_with_timeout(&url, std::time::Duration::from_secs(30))
+        .await
+        .expect("第二次完整回應應成功");
+    assert_eq!(text, "isin roster");
+    assert_eq!(accepted.load(Ordering::SeqCst), 2);
+}
