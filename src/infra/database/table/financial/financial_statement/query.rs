@@ -10,6 +10,16 @@ use crate::{core::declare::Quarter, infra::database};
 
 /// 取得年度財報
 pub async fn fetch_annual(year: i32) -> Result<Vec<FinancialStatement>> {
+    fetch_by_quarter(year, "").await
+}
+
+/// 取得指定年度、季別的全部季報。
+pub async fn fetch_quarterly(year: i32, quarter: Quarter) -> Result<Vec<FinancialStatement>> {
+    fetch_by_quarter(year, &quarter.to_string()).await
+}
+
+/// 取得指定年度、季別的財報；`quarter` 為空字串時是年報。
+async fn fetch_by_quarter(year: i32, quarter: &str) -> Result<Vec<FinancialStatement>> {
     let sql = r#"
 SELECT
     serial,
@@ -29,10 +39,11 @@ SELECT
     created_time,
     updated_time
 FROM financial_statement
-WHERE "year" = $1 AND quarter= ''
+WHERE "year" = $1 AND quarter = $2
 "#;
     let result = sqlx::query(sql)
         .bind(year)
+        .bind(quarter)
         .try_map(FinancialStatement::row_to_entity)
         .fetch_all(database::get_connection())
         .await?;

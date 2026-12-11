@@ -15,6 +15,8 @@ async fn cleanup() {
     let pool = database::get_connection();
     for sql in [
         "DELETE FROM financial_statement WHERE security_code = $1",
+        "DELETE FROM balance_sheet WHERE stock_symbol = $1",
+        "DELETE FROM income_statement WHERE stock_symbol = $1",
         r#"DELETE FROM "Revenue" WHERE "SecurityCode" = $1"#,
         "DELETE FROM stocks WHERE stock_symbol = $1",
     ] {
@@ -127,6 +129,88 @@ async fn financial_statements_round_trip_through_repository() {
     assert!(!missing_annual(&repo).await);
 
     cleanup().await;
+}
+
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "integration-tests"),
+    ignore = "需要外部服務（PostgreSQL），請加 --features integration-tests 執行"
+)]
+async fn repair_lagging_per_share_only_fixes_rows_copied_from_previous_quarter() {
+    dotenvy::dotenv().ok();
+    if database::ping().await.is_err() {
+        println!(
+            "跳過 repair_lagging_per_share_only_fixes_rows_copied_from_previous_quarter：無資料庫連接"
+        );
+        return;
+    }
+    cleanup().await;
+    let repo = PgFinancialRepository::new();
+    // Q2 的每股淨值與 EPS 都和 Q1 相同（誤植）；Q3 只有每股淨值相同，EPS 已是官方值。
+    let lagging = |quarter: &str, eps: Decimal| DomainFinancialStatement {
+        net_asset_value_per_share: dec!(30),
+        ..statement(quarter, eps)
+    };
+    repo.batch_save_financial_statements(&[
+        lagging("Q1", dec!(2)),
+        lagging("Q2", dec!(2)),
+        lagging("Q3", dec!(3)),
+    ])
+    .await
+    .expect("種入季報");
+    for (quarter, eps, book_value) in [
+        ("Q2", dec!(2.4), dec!(28)),
+        ("Q3", dec!(9), dec!(27)),
+        ("Q4", dec!(9), dec!(26)),
+    ] {
+        sqlx::query(
+            "INSERT INTO balance_sheet (stock_symbol, fiscal_year, period_type, quarter, book_value_per_share)
+             VALUES ($1, $2, 'single', $3, $4)",
+        )
+        .bind(SYMBOL)
+        .bind(YEAR)
+        .bind(quarter)
+        .bind(book_value)
+        .execute(database::get_connection())
+        .await
+        .expect("種入資產負債表");
+        sqlx::query(
+            "INSERT INTO income_statement (stock_symbol, fiscal_year, period_type, quarter, eps)
+             VALUES ($1, $2, 'single', $3, $4)",
+        )
+        .bind(SYMBOL)
+        .bind(YEAR)
+        .bind(quarter)
+        .bind(eps)
+        .execute(database::get_connection())
+        .await
+        .expect("種入損益表");
+    }
+
+    // 由後往前校正，Q3 判斷時 Q2 還是誤植值。
+    let mut repaired = Vec::new();
+    for quarter in [Quarter::Q4, Quarter::Q3, Quarter::Q2, Quarter::Q2] {
+        repaired.push(
+            repo.repair_lagging_per_share(YEAR, quarter)
+                .await
+                .expect("repair_lagging_per_share"),
+        );
+    }
+    let mut values = Vec::new();
+    for quarter in [Quarter::Q2, Quarter::Q3] {
+        let row = repo
+            .fetch_quarterly_statements(YEAR, quarter)
+            .await
+            .expect("fetch_quarterly_statements")
+            .into_iter()
+            .find(|fs| fs.security_code == SYMBOL)
+            .expect("讀回季報");
+        values.push((row.net_asset_value_per_share, row.earnings_per_share));
+    }
+    cleanup().await;
+
+    assert_eq!(repaired, [0, 1, 1, 0], "Q4 沒有季報；校正過的列不再命中");
+    assert_eq!(values, [(dec!(28), dec!(2.4)), (dec!(27), dec!(3))]);
 }
 
 #[tokio::test]

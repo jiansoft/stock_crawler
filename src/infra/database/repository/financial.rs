@@ -182,6 +182,22 @@ impl FinancialRepository for PgFinancialRepository {
         Ok(domain_statements)
     }
 
+    async fn fetch_quarterly_statements(
+        &self,
+        year: i32,
+        quarter: Quarter,
+    ) -> Result<Vec<DomainFinancialStatement>> {
+        let table_statements = financial_statement::fetch_quarterly(year, quarter).await?;
+        Ok(table_statements
+            .into_iter()
+            .map(DomainFinancialStatement::from)
+            .collect())
+    }
+
+    async fn repair_lagging_per_share(&self, year: i32, quarter: Quarter) -> Result<u64> {
+        financial_statement::repair_lagging_per_share(year, quarter).await
+    }
+
     async fn fetch_roe_or_roa_equal_to_zero(
         &self,
         year: Option<i32>,

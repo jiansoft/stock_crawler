@@ -8,10 +8,11 @@
 //! 依上市/上櫃公司季報法定申報截止日與較保守的預抓視窗決定處理清單。
 
 use crate::core::util::datetime::TaipeiDateTime;
-use std::future::Future;
+use std::{collections::HashMap, future::Future};
 
 use anyhow::Result;
 use futures::StreamExt;
+use rust_decimal::Decimal;
 
 use crate::{
     app::backfill::acl::FinancialStatementAclMapper,
@@ -105,7 +106,8 @@ async fn dispatch_quarterly_financials_updated(processed_quarters: &[ReportQuart
         .await;
 }
 
-/// 補齊單一目標季度內缺漏的 Yahoo 財務欄位。
+/// 補齊單一目標季度內缺漏的 Yahoo 財務欄位，再校正誤植成前一季的每股淨值與 EPS；
+/// 回傳寫入的列數。
 ///
 /// 使用 `futures::stream` 併發呼叫 Yahoo 財經爬取 Profile 資料，
 /// 爬取完成後再一次批量 Upsert 入庫，大幅減少資料庫連線延遲，並降低 Yahoo 連線之 sequential 阻塞。
@@ -116,13 +118,22 @@ async fn process_target_report(target_report: ReportQuarter) -> Result<usize> {
     let fss = financial_repo
         .fetch_roe_or_roa_equal_to_zero(Some(target_report.year), Some(target_report.quarter))
         .await?;
-    fill_from_yahoo_profile(
+    let filled = fill_from_yahoo_profile(
         &financial_repo,
         target_report,
         fss,
         |stock_symbol| async move { yahoo::profile::visit(&stock_symbol).await },
     )
-    .await
+    .await?;
+    let repaired = financial_repo
+        .repair_lagging_per_share(target_report.year, target_report.quarter)
+        .await?;
+    tracing::info!(
+        "季報每股淨值／EPS 校正結束: report={}-{} repaired={repaired}",
+        target_report.year,
+        target_report.quarter
+    );
+    Ok(filled + usize::try_from(repaired)?)
 }
 
 /// 逐筆向 Yahoo 取 profile，批次寫回後記下成功快取。
@@ -141,6 +152,18 @@ where
     let quarter = target_report.quarter.to_string();
     let candidates = fss.len();
     let fetch = &fetch;
+    // 前一季的（每股淨值, EPS），用來辨識 Yahoo 只換了標題、數字還沒更新的情況。
+    let previous = target_report.previous();
+    let previous_values: HashMap<String, (Decimal, Decimal)> = financial_repo
+        .fetch_quarterly_statements(previous.year, previous.quarter)
+        .await?
+        .into_iter()
+        .map(|fs| {
+            let values = (fs.net_asset_value_per_share, fs.earnings_per_share);
+            (fs.security_code, values)
+        })
+        .collect();
+    let previous_values = &previous_values;
 
     // 建立併發爬取的 async stream，並限制併發數量上限為 5
     let mut stream = futures::stream::iter(fss)
@@ -228,6 +251,21 @@ where
                         quarter,
                         profile.year,
                         profile.quarter
+                    );
+                    return None;
+                }
+
+                // 標題已是目標季、每股淨值與 EPS 卻和前一季完全相同：Yahoo 的數字還沒更新，下次排程再試。
+                let values = (
+                    profile.net_asset_value_per_share,
+                    profile.earnings_per_share,
+                );
+                if previous_values.get(&fs.security_code) == Some(&values) {
+                    tracing::info!(
+                        "Yahoo profile 每股淨值與 EPS 仍是前一季，略過: 股票 {} 目標 {}-{}",
+                        fs.security_code,
+                        target_report.year,
+                        quarter
                     );
                     return None;
                 }

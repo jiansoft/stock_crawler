@@ -48,10 +48,16 @@ use super::{ETF_BENCHMARK, portfolio::select_holdings};
 ///   持股（`elapsed_days` 為換股日之後到迄日經過的交易日數）。
 /// - `rebal` 另算 `revenue_ord`：換股日當天已公布的最新營收月份（年 × 12 + 月）。每月營收最晚次月 10 日
 ///   公布，次月 11 日起才使用，即換股日往前 10 天所在月份的前一個月。
-/// - `filtered` 的 `rv`：已公布的最近 12 個月營收，算最新一月營收與年增率、連續年增月數與近 3 月年增率（算法同
-///   `/stocks/screen`）；最新一筆早於 `revenue_ord` 超過 2 個月視為沒有資料。`fs`：已公布的最近一季財報，
-///   以法定期限的隔天起才使用（Q1 5/16、Q2 8/15、Q3 11/15、Q4 隔年 4/1），距換股日超過 3 季不用。兩者都
-///   只在有設對應門檻時才查。
+/// - `revenue_asof`（`filtered` 的 `rv`）：每檔每個營收月份的營收、年增率、連續年增與營收加速月數（最多看 12 個月）、
+///   近 3 月年增率（算法同 `/stocks/screen`）與近 12 個月營收合計（月份須相連、合計 > 0，否則 NULL），展開成之後 2
+///   個月內（下一筆月營收出現前）的每個 `target` 月份，`filtered` 以換股日的 `revenue_ord` 等值對上，即換股日已公布的
+///   最新一月，早於 `revenue_ord` 超過 2 個月視為沒有資料。以視窗函式一次算完（起日前兩年起的月份），不要改回
+///   逐期逐檔查 12 個月（正式庫 2019 起單次 3.5 → 1.8 秒）。只在有設月營收或 PSR 條件時才算。
+/// - `filtered` 的 `fs`：已公布的最近一季財報，以法定期限的隔天起才使用（Q1 5/16、Q2 8/15、Q3 11/15、Q4 隔年
+///   4/1），距換股日超過 3 季不用。只在有設對應門檻時才查。
+/// - `free_cash_flow`（`filtered` 的 `cf`）：每檔每季的近四季 Yahoo 單季自由現金流合計（四季相連且都有資料，否則
+///   NULL），展開成之後 2 季內（下一季出現前）的每個 `target` 季，以換股日已過法定期限的最近一季（`pq`）對上，距
+///   換股日超過 3 季不用（逐期逐檔查改成一次算完，正式庫 2019 起單次 3.5 → 1.8 秒）；只在 `$30` 時才算。
 /// - `holder_weeks`／`holder_rebal`：只在設 `$35` 或 `$48` 時才算。`holder_weeks` 是 `holder_distribution` 的全部資料週
 ///   依日期編號；`holder_rebal` 為每個換股日取日期早於換股日的最近一週（集保週五的資料週六才公布，換股
 ///   當天還看不到），以及它往前第 `$36` 週。最近一週距換股日超過 14 天時該期沒有大戶資料。`filtered` 以
@@ -84,16 +90,11 @@ use super::{ETF_BENCHMARK, portfolio::select_holdings};
 ///   該年度沒有資料就不會通過。只在設 `$55` 時才算。
 /// - `roe_streak`：每檔每個年度的年度 ROE 連續達標年數（年度 ROE 不低於 `$61`、年度相連，往回數到最近一次
 ///   未達標或中斷為止），算法與對上的年度同 `profit_streak`。只在設 `$61` 時才算。
-/// - `revenue_ttm`：每檔每個營收月份的近 12 個月營收合計（以該月為最後一月往回，月份須相連、合計 > 0，否則 NULL），
-///   展開成之後 2 個月內（下一筆月營收出現前）的每個 `target` 月份，`filtered` 以換股日的 `revenue_ord` 等值對上，
-///   即 `rv` 的規則（已公布、2 個月內最新一月）；以視窗函式一次算完（起日前兩年起的月份），不要改回逐期逐檔查
-///   12 個月（正式庫 3.8 → 2.8 秒）。只在設 `$62` 時才算。
-/// - 肯尼斯費雪：PSR = 市值（`mc`）÷ 近 12 個月營收（`revenue_ttm`），`$62` 為上限；`nm`：換股當天已公布（隔年 4/1 起）最近 3 個 Yahoo 年度損益表的稅後淨利率平均（年度須相連、
+/// - 肯尼斯費雪：PSR = 市值（`mc`）÷ 近 12 個月營收（`revenue_asof`），`$62` 為上限；`nm`：換股當天已公布（隔年 4/1 起）最近 3 個 Yahoo 年度損益表的稅後淨利率平均（年度須相連、
 ///   營收 > 0，最新年度落後換股年 1～2 年），`$63` 為下限。兩者只在有設門檻時才查。
 /// - `filtered` 的 `ym`：已公布的最近一季 Yahoo 單季損益表（公布日規則同 `fs`）的毛利率、營業利益率，
 ///   以及毛利率、營業利益率、稅後淨利率是否都高於去年同一季（三率三升）；`bs`：同樣規則的最近一季
-///   資產負債表負債比；`cf`：同樣規則的最近一季 Yahoo 單季現金流量表，連同之前 3 季（須四季都有自由
-///   現金流）的合計。同樣只在有設門檻時才查。
+///   資產負債表負債比。同樣只在有設門檻時才查。
 /// - `filtered` 的 `qv`：換股當天日線的官方本益比與股價淨值比（收盤後公布，與收盤買進同一時點），只在
 ///   有設 `$31`／`$32` 或依兩者排序時才查；值為 0 代表虧損或沒有資料，轉成 NULL（有設門檻時不會通過、
 ///   排序時排最後）。
@@ -243,22 +244,64 @@ share_counts AS MATERIALIZED (
       AND b.share_capital > 0
       AND b.fiscal_year >= EXTRACT(YEAR FROM $1::date)::int - 1
 ),
-revenue_ttm AS MATERIALIZED (
-    SELECT m.stock_symbol, m.ord + t.k AS target, m.ttm
+revenue_asof AS MATERIALIZED (
+    SELECT m.stock_symbol, m.ord + t.k AS target, m.month AS latest_month, m.monthly AS monthly_revenue,
+           m.yoy AS revenue_yoy, m.yoy_3m AS revenue_yoy_3m, m.ttm AS revenue_ttm,
+           m.yoy_streak AS revenue_yoy_streak, m.accel_months AS revenue_accel_months
     FROM (
-        SELECT stock_symbol, ord, LEAD(ord) OVER (PARTITION BY stock_symbol ORDER BY ord) AS next_ord,
-               CASE WHEN COUNT(*) OVER w = 12 AND ord - MIN(ord) OVER w = 11 AND SUM(monthly) OVER w > 0
-                   THEN (SUM(monthly) OVER w)::float8 END AS ttm
+        SELECT stock_symbol, ord, month, monthly, yoy, yoy_3m, ttm, next_ord,
+               LEAST(ord - MAX(yoy_break) OVER history, 12) AS yoy_streak,
+               -- 第 12 個月沒有更早的月份可比，最多 11。
+               LEAST(ord - MAX(accel_break) OVER history, 11) AS accel_months
         FROM (
-            SELECT "SecurityCode" AS stock_symbol, ("Date" / 100)::int * 12 + ("Date" % 100)::int AS ord,
-                   "Monthly" AS monthly
-            FROM "Revenue"
-            WHERE $62::float8 IS NOT NULL AND "Date" >= (EXTRACT(YEAR FROM $1::date)::int - 2) * 100
-        ) AS monthly
-        WINDOW w AS (PARTITION BY stock_symbol ORDER BY ord ROWS BETWEEN 11 PRECEDING AND CURRENT ROW)
+            SELECT stock_symbol, ord, month, monthly, yoy, LEAD(ord) OVER by_month AS next_ord,
+                   -- 沒有年增的月份從自己斷開（0 個月）；與前一筆月份不相連時從前一月斷開（重新從 1 起算）。
+                   CASE WHEN yoy <= 0 THEN ord
+                        WHEN COALESCE(LAG(ord) OVER by_month <> ord - 1, TRUE) THEN ord - 1
+                   END AS yoy_break,
+                   CASE WHEN COALESCE(
+                            yoy <= LAG(yoy) OVER by_month OR LAG(ord) OVER by_month <> ord - 1, TRUE)
+                       THEN ord END AS accel_break,
+                   CASE WHEN COUNT(*) OVER w3 = 3 AND ord - MIN(ord) OVER w3 = 2 AND SUM(last_year) OVER w3 > 0
+                       THEN (SUM(monthly) OVER w3 / SUM(last_year) OVER w3 - 1) * 100 END AS yoy_3m,
+                   CASE WHEN COUNT(*) OVER w12 = 12 AND ord - MIN(ord) OVER w12 = 11 AND SUM(monthly) OVER w12 > 0
+                       THEN (SUM(monthly) OVER w12)::float8 END AS ttm
+            FROM (
+                SELECT "SecurityCode" AS stock_symbol, "Date" AS month,
+                       ("Date" / 100)::int * 12 + ("Date" % 100)::int AS ord,
+                       "Monthly" AS monthly, "LastYearThisMonth" AS last_year,
+                       "ComparedWithLastYearSameMonth" AS yoy
+                FROM "Revenue"
+                WHERE ($19::float8 IS NOT NULL OR $20::smallint IS NOT NULL OR $21::float8 IS NOT NULL
+                       OR $16::text = 'revenue_yoy' OR $28::bool OR $29::float8 IS NOT NULL
+                       OR $45::smallint IS NOT NULL OR $62::float8 IS NOT NULL)
+                  AND "Date" >= (EXTRACT(YEAR FROM $1::date)::int - 2) * 100
+            ) AS monthly_rows
+            WINDOW by_month AS (PARTITION BY stock_symbol ORDER BY ord),
+                   w3 AS (by_month ROWS BETWEEN 2 PRECEDING AND CURRENT ROW),
+                   w12 AS (by_month ROWS BETWEEN 11 PRECEDING AND CURRENT ROW)
+        ) AS flagged
+        WINDOW history AS (PARTITION BY stock_symbol ORDER BY ord)
     ) AS m
     -- 這一月是之後 2 個月內（下一筆月營收出現前）換股看得到的最新一月。不要改用 generate_series：非常數參數估成每列
     -- 1,000 列，planner 會改用 nested loop 逐列掃整個 CTE（正式庫 15 秒）。
+    CROSS JOIN (VALUES (0), (1), (2)) AS t(k)
+    WHERE m.ord + t.k < COALESCE(m.next_ord, m.ord + 3)
+),
+free_cash_flow AS MATERIALIZED (
+    SELECT m.stock_symbol, m.ord, m.ord + t.k AS target, m.ttm AS free_cash_flow_ttm
+    FROM (
+        SELECT stock_symbol, ord, LEAD(ord) OVER (PARTITION BY stock_symbol ORDER BY ord) AS next_ord,
+               CASE WHEN COUNT(free_cash_flow) OVER w = 4 THEN SUM(free_cash_flow) OVER w END AS ttm
+        FROM (
+            SELECT stock_symbol, fiscal_year * 4 + SUBSTRING(quarter FROM 2)::int AS ord, free_cash_flow
+            FROM cash_flow_statement
+            WHERE $30::bool AND source = 'yahoo' AND period_type = 'single'
+              AND fiscal_year >= EXTRACT(YEAR FROM $1::date)::int - 2
+        ) AS quarterly
+        WINDOW w AS (PARTITION BY stock_symbol ORDER BY ord RANGE BETWEEN 3 PRECEDING AND CURRENT ROW)
+    ) AS m
+    -- 這一季是之後 2 季內（下一季出現前）換股看得到的最新一季。
     CROSS JOIN (VALUES (0), (1), (2)) AS t(k)
     WHERE m.ord + t.k < COALESCE(m.next_ord, m.ord + 3)
 ),

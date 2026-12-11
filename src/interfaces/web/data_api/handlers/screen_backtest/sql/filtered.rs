@@ -20,52 +20,8 @@ macro_rules! filtered_cte {
             r#"
     FROM universe u
     LEFT JOIN stock_industry si ON si.stock_industry_id = u.stock_industry_id
-    LEFT JOIN LATERAL (
-        SELECT
-            MAX(yoy) FILTER (WHERE rn = 1) AS revenue_yoy,
-            MAX(month) FILTER (WHERE rn = 1) AS latest_month,
-            MAX(monthly) FILTER (WHERE rn = 1) AS monthly_revenue,
-            COALESCE(
-                MIN(rn) FILTER (WHERE NOT (yoy > 0 AND ord = first_ord - rn + 1)) - 1,
-                COUNT(*)
-            ) AS revenue_yoy_streak,
-            -- 營收加速：從最新月往回，年增率高於前一個月且月份相連的月數。
-            COALESCE(
-                MIN(rn) FILTER (WHERE NOT COALESCE(
-                    yoy > prev_yoy AND prev_ord = ord - 1 AND ord = first_ord - rn + 1, FALSE)) - 1,
-                COUNT(*)
-            ) AS revenue_accel_months,
-            CASE WHEN COUNT(*) FILTER (WHERE rn <= 3 AND ord = first_ord - rn + 1) = 3
-                  AND SUM(last_year) FILTER (WHERE rn <= 3) > 0
-              THEN (SUM(monthly) FILTER (WHERE rn <= 3)
-                  / SUM(last_year) FILTER (WHERE rn <= 3) - 1) * 100
-            END AS revenue_yoy_3m
-        FROM (
-            SELECT month, yoy, monthly, last_year, ord,
-                   ROW_NUMBER() OVER (ORDER BY ord DESC) AS rn,
-                   FIRST_VALUE(ord) OVER (ORDER BY ord DESC) AS first_ord,
-                   LEAD(yoy) OVER (ORDER BY ord DESC) AS prev_yoy,
-                   LEAD(ord) OVER (ORDER BY ord DESC) AS prev_ord
-            FROM (
-                SELECT "Date" AS month,
-                       "ComparedWithLastYearSameMonth" AS yoy,
-                       "Monthly" AS monthly,
-                       "LastYearThisMonth" AS last_year,
-                       ("Date" / 100)::int * 12 + ("Date" % 100)::int AS ord
-                FROM "Revenue"
-                WHERE ($19::float8 IS NOT NULL OR $20::smallint IS NOT NULL OR $21::float8 IS NOT NULL
-                       OR $16::text = 'revenue_yoy' OR $28::bool OR $29::float8 IS NOT NULL
-                       OR $45::smallint IS NOT NULL)
-                  AND "SecurityCode" = u.stock_symbol
-                  AND "Date" <= ((u.revenue_ord - 1) / 12) * 100 + (u.revenue_ord - 1) % 12 + 1
-                ORDER BY "Date" DESC
-                LIMIT 12
-            ) recent
-        ) ranked
-        HAVING MAX(ord) >= u.revenue_ord - 2
-    ) rv ON TRUE
+    LEFT JOIN revenue_asof rv ON rv.stock_symbol = u.stock_symbol AND rv.target = u.revenue_ord
     LEFT JOIN revenue_records rr ON rr.stock_symbol = u.stock_symbol AND rr.month = rv.latest_month
-    LEFT JOIN revenue_ttm rt ON rt.stock_symbol = u.stock_symbol AND rt.target = u.revenue_ord
     LEFT JOIN LATERAL (
         SELECT fs.year, fs.quarter, fs.earnings_per_share, fs.return_on_equity
         FROM financial_statement fs
@@ -178,34 +134,6 @@ macro_rules! filtered_cte {
         LIMIT 1
     ) bs ON TRUE
     LEFT JOIN LATERAL (
-        SELECT CASE WHEN COUNT(c.free_cash_flow) = 4 THEN SUM(c.free_cash_flow) END AS free_cash_flow_ttm
-        FROM (
-            SELECT l.fiscal_year, l.fiscal_year * 4 + SUBSTRING(l.quarter FROM 2)::int AS ord
-            FROM cash_flow_statement l
-            WHERE $30::bool
-              AND l.source = 'yahoo'
-              AND l.stock_symbol = u.stock_symbol
-              AND l.period_type = 'single'
-              AND l.fiscal_year BETWEEN EXTRACT(YEAR FROM u.date)::int - 1 AND EXTRACT(YEAR FROM u.date)::int
-              AND CASE l.quarter
-                      WHEN 'Q1' THEN make_date(l.fiscal_year, 5, 16)
-                      WHEN 'Q2' THEN make_date(l.fiscal_year, 8, 15)
-                      WHEN 'Q3' THEN make_date(l.fiscal_year, 11, 15)
-                      ELSE make_date(l.fiscal_year + 1, 4, 1)
-                  END <= u.date
-              AND (EXTRACT(YEAR FROM u.date)::int * 4 + EXTRACT(QUARTER FROM u.date)::int)
-                  - (l.fiscal_year * 4 + SUBSTRING(l.quarter FROM 2)::int) <= 3
-            ORDER BY l.fiscal_year DESC, l.quarter DESC
-            LIMIT 1
-        ) latest
-        JOIN cash_flow_statement c
-          ON c.source = 'yahoo'
-         AND c.stock_symbol = u.stock_symbol
-         AND c.period_type = 'single'
-         AND c.fiscal_year BETWEEN latest.fiscal_year - 1 AND latest.fiscal_year
-         AND c.fiscal_year * 4 + SUBSTRING(c.quarter FROM 2)::int BETWEEN latest.ord - 3 AND latest.ord
-    ) cf ON TRUE
-    LEFT JOIN LATERAL (
         SELECT CASE WHEN q."PriceEarningRatio" > 0 THEN q."PriceEarningRatio"::float8 END AS pe,
                CASE WHEN q."price-to-book_ratio" > 0 THEN q."price-to-book_ratio"::float8 END AS pb,
                q."ClosingPrice"::float8 AS close,
@@ -312,9 +240,10 @@ macro_rules! filtered_cte {
     LEFT JOIN dividend_growth dg
            ON dg.stock_symbol = u.stock_symbol AND dg.yr = EXTRACT(YEAR FROM u.date)::int - 1
     -- 換股日已過法定期限的最近一季（Q1 5/16、Q2 8/15、Q3 11/15、Q4 隔年 4/1；所有股票同一季），`ord` = 年 × 4 + 季；
-    -- 神奇公式與 PEG 都對上這一季。
+    -- 神奇公式、PEG 與自由現金流都對上這一季。
     CROSS JOIN LATERAL (
-        SELECT EXTRACT(YEAR FROM u.date)::int * 4 + CASE
+        SELECT EXTRACT(YEAR FROM u.date)::int * 4 + EXTRACT(QUARTER FROM u.date)::int AS date_ord,
+               EXTRACT(YEAR FROM u.date)::int * 4 + CASE
                    WHEN u.date >= make_date(EXTRACT(YEAR FROM u.date)::int, 11, 15) THEN 3
                    WHEN u.date >= make_date(EXTRACT(YEAR FROM u.date)::int, 8, 15) THEN 2
                    WHEN u.date >= make_date(EXTRACT(YEAR FROM u.date)::int, 5, 16) THEN 1
@@ -322,6 +251,9 @@ macro_rules! filtered_cte {
                    ELSE -1
                END AS ord
     ) pq
+    -- 自由現金流用到的那一季距換股日所在季不超過 3 季（同 `fs`）。
+    LEFT JOIN free_cash_flow cf
+           ON cf.stock_symbol = u.stock_symbol AND cf.target = pq.ord AND pq.date_ord - cf.ord <= 3
     LEFT JOIN magic_inputs mi ON mi.stock_symbol = u.stock_symbol AND mi.ord = pq.ord
     LEFT JOIN eps_growth eg ON eg.stock_symbol = u.stock_symbol AND eg.ord = pq.ord
     LEFT JOIN share_counts sc ON sc.stock_symbol = u.stock_symbol AND sc.ord = pq.ord
@@ -434,9 +366,9 @@ macro_rules! filtered_cte {
             AND ($9::text IS NULL OR t.indicator = $9)
             AND ($10::text IS NULL OR t.kind = $10)
       ))
-      AND ($19::float8 IS NULL OR rv.revenue_yoy >= $19)
-      AND ($20::smallint IS NULL OR rv.revenue_yoy_streak >= $20)
-      AND ($21::float8 IS NULL OR rv.revenue_yoy_3m >= $21)
+      AND ($19::float8 IS NULL OR COALESCE(rv.revenue_yoy >= $19, FALSE))
+      AND ($20::smallint IS NULL OR COALESCE(rv.revenue_yoy_streak >= $20, FALSE))
+      AND ($21::float8 IS NULL OR COALESCE(rv.revenue_yoy_3m >= $21, FALSE))
       AND ($22::float8 IS NULL OR fs.earnings_per_share >= $22)
       AND ($23::float8 IS NULL OR fs.return_on_equity >= $23)
       AND ($24::float8 IS NULL OR ym.gross_margin >= $24)
@@ -444,8 +376,8 @@ macro_rules! filtered_cte {
       AND (NOT $26::bool OR ym.margins_up IS TRUE)
       AND ($27::float8 IS NULL OR bs.debt_ratio <= $27)
       AND (NOT $28::bool OR rr.is_record IS TRUE)
-      AND ($29::float8 IS NULL OR rv.monthly_revenue >= $29)
-      AND (NOT $30::bool OR cf.free_cash_flow_ttm > 0)
+      AND ($29::float8 IS NULL OR COALESCE(rv.monthly_revenue >= $29, FALSE))
+      AND (NOT $30::bool OR COALESCE(cf.free_cash_flow_ttm > 0, FALSE))
       AND ($31::float8 IS NULL OR qv.pe <= $31)
       AND ($32::float8 IS NULL OR qv.pb <= $32)
       AND ($35::float8 IS NULL OR COALESCE((hc.major_percent - hb.major_percent)::float8 >= $35, FALSE))
@@ -472,7 +404,7 @@ macro_rules! filtered_cte {
       AND ($42::float8 IS NULL OR dv.fill_rate >= $42)
       AND ($43::float8 IS NULL OR dv.avg_fill_days <= $43)
       AND ($44::int IS NULL OR dv.dividend_years >= $44)
-      AND ($45::smallint IS NULL OR rv.revenue_accel_months >= $45)
+      AND ($45::smallint IS NULL OR COALESCE(rv.revenue_accel_months >= $45, FALSE))
       AND ($46::int IS NULL OR dg.growth_years >= $46)
       AND (NOT $47::bool OR tt.passed IS TRUE)
       AND ($49::float8 IS NULL OR mg.margin_change <= $49)
@@ -489,7 +421,7 @@ macro_rules! filtered_cte {
       AND ($58::float8 IS NULL OR COALESCE(qv.pe * qv.pb <= $58, FALSE))
       AND ($59::float8 IS NULL OR COALESCE(bsr.current_ratio >= $59, FALSE))
       AND ($60::int IS NULL OR COALESCE(rq.roe_years >= $60, FALSE))
-      AND ($62::float8 IS NULL OR COALESCE(mc.market_cap / rt.ttm <= $62, FALSE))
+      AND ($62::float8 IS NULL OR COALESCE(mc.market_cap / rv.revenue_ttm <= $62, FALSE))
       AND ($63::float8 IS NULL OR COALESCE(nm.avg_net_margin >= $63, FALSE))"#,
             $chip_filter,
             "\n)"

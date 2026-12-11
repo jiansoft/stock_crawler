@@ -63,6 +63,14 @@ impl ReportQuarter {
         Self { year, quarter }
     }
 
+    /// 回傳前一個曆法季度；`Q1` 退到前一個年度的 `Q4`。
+    pub fn previous(self) -> Self {
+        match self.quarter {
+            Quarter::Q1 => Self::new(self.year - 1, Quarter::Q4),
+            quarter => Self::new(self.year, quarter.previous()),
+        }
+    }
+
     /// 回傳下一個曆法季度。
     ///
     /// 若目前為 `Q4`，則會自動進位到下一個年度的 `Q1`。

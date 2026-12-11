@@ -39,6 +39,20 @@ pub trait FinancialRepository: Send + Sync {
     /// 取得指定年度的年度財報。
     async fn fetch_annual_statements(&self, year: i32) -> Result<Vec<FinancialStatement>>;
 
+    /// 取得指定年度、季別的全部季報。
+    async fn fetch_quarterly_statements(
+        &self,
+        year: i32,
+        quarter: Quarter,
+    ) -> Result<Vec<FinancialStatement>>;
+
+    /// 校正誤植成前一季數值的每股淨值與 EPS，回傳校正的列數。
+    ///
+    /// Yahoo 基本資料頁的年／季標題會比每股淨值、EPS 早更新，這段期間抓到的是前一季的數字。
+    /// 每股淨值與前一季相同、而同季資產負債表不同時，改用資產負債表的值；EPS 也與前一季相同時，
+    /// 改用同季損益表的值。沒有三大報表的股票不處理。
+    async fn repair_lagging_per_share(&self, year: i32, quarter: Quarter) -> Result<u64>;
+
     /// 取得季度財報中 ROE、ROA 或每股淨值為零的數據。
     async fn fetch_roe_or_roa_equal_to_zero(
         &self,
