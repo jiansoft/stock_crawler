@@ -30,3 +30,5 @@ pub mod target;
 #[cfg(test)]
 pub(crate) mod test_double;
 pub mod view;
+/// 資金加權報酬率（XIRR）。
+pub mod xirr;

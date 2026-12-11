@@ -69,6 +69,13 @@ pub(crate) struct PortfolioHistoryResponse {
     pub(crate) sells: Option<f64>,
     /// 時間加權報酬（%），只看股價、不含現金股利。
     pub(crate) return_percent: Option<f64>,
+    /// 期間入帳（發放日在期間內）的現金股利合計（元）。
+    pub(crate) dividends: Option<f64>,
+    /// 資金加權報酬（%，XIRR 換回同一期間）：期初市值與買進為投入，賣出、入帳股利與期末市值為取回，
+    /// 反映加減碼時點的實際報酬，含現金股利；和 `return_percent` 同期可比。無解時為 `null`。
+    pub(crate) money_weighted_return_percent: Option<f64>,
+    /// 年化資金加權報酬（%，XIRR）；期間未滿一年或無解時為 `null`。
+    pub(crate) money_weighted_annualized_percent: Option<f64>,
     /// 年化報酬（%）；期間未滿一年時為 `null`。
     pub(crate) annualized_return_percent: Option<f64>,
     /// 最大回撤（%，負數或 0）。
@@ -113,6 +120,9 @@ impl PortfolioHistoryResponse {
                 buys: None,
                 sells: None,
                 return_percent: None,
+                dividends: None,
+                money_weighted_return_percent: None,
+                money_weighted_annualized_percent: None,
                 annualized_return_percent: None,
                 max_drawdown_percent: None,
                 max_drawdown_peak: None,
@@ -138,6 +148,9 @@ impl PortfolioHistoryResponse {
             buys: Some(p.buys),
             sells: Some(p.sells),
             return_percent: Some(p.return_percent),
+            dividends: None,
+            money_weighted_return_percent: None,
+            money_weighted_annualized_percent: None,
             annualized_return_percent: p.annualized_return_percent,
             max_drawdown_percent: Some(p.max_drawdown_percent),
             max_drawdown_peak: p.max_drawdown_peak.map(|date| date.to_string()),

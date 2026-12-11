@@ -46,3 +46,37 @@ fn attach_flows_moves_weekend_flows_to_next_trading_day() {
         vec![(dec!(0), dec!(0)), (dec!(15), dec!(3)), (dec!(0), dec!(0))]
     );
 }
+
+fn point(date: Date, market_value: Decimal, buys: Decimal, sells: Decimal) -> ValuePoint {
+    ValuePoint {
+        date,
+        market_value,
+        buys,
+        sells,
+    }
+}
+
+/// 滿一年才有年化；期間報酬與年化一致；只有一天或沒有市值時無解。
+#[test]
+fn money_weighted_reports_period_and_annual() {
+    let start = ymd(2025, 4, 24).expect("有效日期");
+    let points = [
+        point(start, dec!(100), dec!(0), dec!(0)),
+        point(day(24), dec!(110), dec!(0), dec!(0)),
+    ];
+    assert_eq!(money_weighted(&points, &[]), Some((10.0, Some(10.0))));
+    // 中途加碼 100、取回股利 10：投入 200、取回 10＋期末 210。
+    let mid = ymd(2025, 10, 24).expect("有效日期");
+    let points = [
+        point(start, dec!(100), dec!(0), dec!(0)),
+        point(mid, dec!(200), dec!(100), dec!(0)),
+        point(day(24), dec!(210), dec!(0), dec!(0)),
+    ];
+    let (period, annual) = money_weighted(&points, &[(mid, 10.0)]).expect("有解");
+    assert!(period > 10.0 && annual.is_some(), "{period} {annual:?}");
+    assert_eq!(
+        money_weighted(&[point(start, dec!(100), dec!(0), dec!(0))], &[]),
+        None
+    );
+    assert_eq!(money_weighted(&[], &[]), None);
+}

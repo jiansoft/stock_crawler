@@ -2,7 +2,8 @@
 //!
 //! 每日市值來自 `daily_money_history_member`（收盤後計算，`member_id = 0` 為該家庭合計）；
 //! 買進成本取 `stock_ownership_details`、賣出所得取 `sell_history`（排除已撤銷）；
-//! 大盤取 `index` 的 TAIEX。計算規則在 [`crate::domain::portfolio::performance`]。
+//! 大盤取 `index` 的 TAIEX。計算規則在 [`crate::domain::portfolio::performance`]；
+//! 資金加權報酬（XIRR）另加發放日在期間內的現金股利，見 [`crate::domain::portfolio::xirr`]。
 //!
 //! 買賣的入帳日取「交易日」與「建立日」較晚者：事後補登的交易在補登前沒有反映在
 //! 每日市值裡，記在交易日會讓那幾天的報酬失真。非交易日的買賣併入下一個交易日。
@@ -19,9 +20,12 @@ use jiff::civil::Date;
 use jiff_sqlx::ToSqlx;
 use rust_decimal::Decimal;
 
-use super::{database_error, error_response, repository_error};
+use rust_decimal::prelude::ToPrimitive;
+
+use super::{database_error, error_response, repository_error, round2};
 use crate::domain::portfolio::performance::{self, IndexClose, ValuePoint};
 use crate::domain::portfolio::view::HoldingView;
+use crate::domain::portfolio::xirr;
 use crate::infra::database;
 use crate::infra::database::repository::holding_view;
 use crate::interfaces::web::data_api::dto::{
@@ -77,6 +81,28 @@ GROUP BY f.booked
 ORDER BY f.booked
 "#;
 
+/// 發放日在 `$2` 之後、`$3`（含）以前的現金股利，依發放日彙總；`$1` 為範圍內的會員編號。
+/// 和買賣一樣只計會員市值歷史第一天之後的部分。
+const DIVIDENDS_SQL: &str = r#"
+WITH starts AS (
+    SELECT member_id, min(date) AS first_date
+    FROM daily_money_history_member
+    WHERE member_id > 0 AND member_id = ANY($1)
+    GROUP BY member_id
+)
+SELECT d.payable_date1::date AS date, SUM(m.cash) AS cash
+FROM dividend_record_detail_more m
+JOIN stock_ownership_details o ON o.serial = m.stock_ownership_details_serial
+JOIN starts s ON s.member_id = o.member_id
+JOIN dividend d ON d.serial = m.dividend_serial
+WHERE o.member_id = ANY($1) AND m.cash > 0
+  AND d.payable_date1 ~ '^\d{4}-\d{2}-\d{2}$'
+  AND d.payable_date1 > $2::text AND d.payable_date1 <= $3::text
+  AND d.payable_date1::date > s.first_date
+GROUP BY 1
+ORDER BY 1
+"#;
+
 /// 期間內（往前多抓幾天以找到基準日當天或之前的收盤）的加權指數。
 const INDEX_SQL: &str = r#"
 SELECT date, index AS close
@@ -101,6 +127,13 @@ struct FlowRow {
     date: Date,
     buys: Decimal,
     sells: Decimal,
+}
+
+#[derive(sqlx::FromRow)]
+struct DividendRow {
+    #[sqlx(try_from = "jiff_sqlx::Date")]
+    date: Date,
+    cash: Decimal,
 }
 
 #[derive(sqlx::FromRow)]
@@ -171,7 +204,23 @@ pub(crate) async fn portfolio_history(
         Err(error) => return database_error(error),
     };
 
+    let dividends: Vec<DividendRow> = match sqlx::query_as(DIVIDENDS_SQL)
+        .bind(&members)
+        .bind(from.to_string())
+        .bind(to.to_string())
+        .fetch_all(pool)
+        .await
+    {
+        Ok(rows) => rows,
+        Err(error) => return database_error(error),
+    };
+
     let points = attach_flows(values, flows);
+    let dividends: Vec<(Date, f64)> = dividends
+        .into_iter()
+        .map(|row| (row.date, to_f64(row.cash)))
+        .collect();
+    let money_weighted = money_weighted(&points, &dividends);
     let index: Vec<IndexClose> = index
         .into_iter()
         .map(|row| IndexClose {
@@ -179,11 +228,42 @@ pub(crate) async fn portfolio_history(
             close: row.close,
         })
         .collect();
-    Json(PortfolioHistoryResponse::new(
-        member_id,
-        performance::evaluate(&points, &index),
-    ))
-    .into_response()
+    let mut response =
+        PortfolioHistoryResponse::new(member_id, performance::evaluate(&points, &index));
+    if response.from.is_some() {
+        response.dividends = Some(round2(dividends.iter().map(|(_, cash)| cash).sum()));
+        response.money_weighted_return_percent = money_weighted.map(|(period, _)| period);
+        response.money_weighted_annualized_percent = money_weighted.and_then(|(_, annual)| annual);
+    }
+    Json(response).into_response()
+}
+
+/// 資金加權報酬：回傳（期間報酬 %，年化報酬 %；未滿一年為 `None`）；無解時回 `None`。
+///
+/// 第一天的市值為投入（第一天的買賣已含在市值裡），之後每天的買進為投入、賣出為取回，
+/// 股利在發放日取回，最後一天的市值為取回。
+fn money_weighted(points: &[ValuePoint], dividends: &[(Date, f64)]) -> Option<(f64, Option<f64>)> {
+    let (first, last) = (points.first()?, points.last()?);
+    if first.date >= last.date {
+        return None;
+    }
+    let mut flows: Vec<(Date, f64)> = vec![(first.date, -to_f64(first.market_value))];
+    for point in &points[1..] {
+        let net = to_f64(point.sells) - to_f64(point.buys);
+        if net != 0.0 {
+            flows.push((point.date, net));
+        }
+    }
+    flows.extend_from_slice(dividends);
+    flows.push((last.date, to_f64(last.market_value)));
+    let annual = xirr::xirr(&flows)?;
+    let days = (last.date - first.date).get_days();
+    let period = round2(xirr::period_return(annual, days) * 100.0);
+    Some((period, (days >= 365).then(|| round2(annual * 100.0))))
+}
+
+fn to_f64(value: Decimal) -> f64 {
+    value.to_f64().unwrap_or(0.0)
 }
 
 /// 把每筆買賣併入入帳日當天或之後的第一個交易日；晚於最後一個交易日的不計。
