@@ -5,9 +5,10 @@ use super::*;
 /// 換股紀錄：新買進在前、續抱在後，賣出的不記；沒有名稱的策略以環境變數名稱記錄。
 #[test]
 fn rebalance_record_keeps_added_then_kept() {
-    let strategy = AlertStrategy {
+    let strategy = TrackedStrategy {
         name: "最佳組合".to_owned(),
         query: "from=2019-01-02".to_owned(),
+        alert: true,
     };
     let core = StrategyRebalance {
         etf_weight: 50,
@@ -38,7 +39,7 @@ fn rebalance_record_keeps_added_then_kept() {
             ],
         }
     );
-    let unnamed = AlertStrategy {
+    let unnamed = TrackedStrategy {
         name: String::new(),
         ..strategy
     };
@@ -51,9 +52,10 @@ fn rebalance_record_keeps_added_then_kept() {
 /// 逐一執行：今天不換股的不發、失敗的記下但不中斷其他策略，最後回傳錯誤；沒有策略不需要 gateway。
 #[tokio::test]
 async fn notify_continues_after_failures() {
-    let strategy = |name: &str| AlertStrategy {
+    let strategy = |name: &str| TrackedStrategy {
         name: name.to_owned(),
         query: format!("from=2019-01-02&name={name}"),
+        alert: true,
     };
     let recorder = FakeRecorder::default();
     let idle = gateway(None);
@@ -141,9 +143,10 @@ async fn run_only_alerts_on_rebalance_day() {
 /// 持股對照只經持股段（替身）產生，市場段不讀實際持股，因此不需要資料庫（7.3 防漏）。
 #[tokio::test]
 async fn notify_settles_previous_period_on_rebalance_day() {
-    let strategy = AlertStrategy {
+    let strategy = TrackedStrategy {
         name: "甲".to_owned(),
         query: "from=2019-01-02".to_owned(),
+        alert: true,
     };
     let recorder = FakeRecorder::default();
     let overlap = FakeOverlap::default();
@@ -198,9 +201,10 @@ async fn overlap_only_on_rebalance_day() {
         &FakeRecorder::default(),
         &FakeFundamentals::default(),
         &overlap,
-        &[AlertStrategy {
+        &[TrackedStrategy {
             name: "甲".to_owned(),
             query: "from=2019-01-02".to_owned(),
+            alert: true,
         }],
         day(16),
     )

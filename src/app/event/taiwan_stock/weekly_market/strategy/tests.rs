@@ -134,6 +134,7 @@ async fn section_sources_degrade_independently() {
     };
     let edges = vec![EdgeRecord {
         name: "最佳組合".to_owned(),
+        alert: true,
         checked: today,
         recent: window,
         full: None,

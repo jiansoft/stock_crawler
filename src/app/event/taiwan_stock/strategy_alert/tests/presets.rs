@@ -26,13 +26,15 @@ fn alert_strategies_merge_presets_and_env() {
     assert_eq!(
         strategies,
         [
-            AlertStrategy {
+            TrackedStrategy {
                 name: "甲".to_owned(),
-                query: "from=2019-01-02&limit=20".to_owned()
+                query: "from=2019-01-02&limit=20".to_owned(),
+                alert: true,
             },
-            AlertStrategy {
+            TrackedStrategy {
                 name: "環境".to_owned(),
-                query: "from=2021-01-04".to_owned()
+                query: "from=2021-01-04".to_owned(),
+                alert: true,
             },
         ]
     );
@@ -47,4 +49,26 @@ fn alert_strategies_merge_presets_and_env() {
         1
     );
     assert!(alert_strategies(Vec::new(), None, None).is_empty());
+}
+
+/// 全部要追蹤的策略：要通知的（含環境變數）在前，`alert` 為 false 的在後。
+#[test]
+fn tracked_strategies_append_paper_presets() {
+    let presets = vec![
+        preset("乙", "from=2020-01-02", false),
+        preset("甲", " from=2019-01-02 ", true),
+    ];
+    let names: Vec<(String, bool)> =
+        tracked_strategies(presets, Some("from=2021-01-04".to_owned()), None)
+            .into_iter()
+            .map(|strategy| (strategy.name, strategy.alert))
+            .collect();
+    assert_eq!(
+        names,
+        [
+            ("甲".to_owned(), true),
+            (String::new(), true),
+            ("乙".to_owned(), false),
+        ]
+    );
 }

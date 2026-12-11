@@ -24,6 +24,7 @@ fn window(median: Option<f64>, etf: Option<f64>, beat: Option<f64>) -> EdgeWindo
 fn record(name: &str, recent: EdgeWindow, full: Option<EdgeWindow>) -> EdgeRecord {
     EdgeRecord {
         name: name.to_owned(),
+        alert: true,
         checked: date(2026, 11, 2),
         recent,
         full,
@@ -147,6 +148,41 @@ fn texts_show_both_windows_and_disclaimer() {
     );
 }
 
+/// 紙上追蹤的策略不告警，週摘要另列一段、依對 0050 的差距由大到小（缺數字的排最後）。
+#[test]
+fn paper_strategies_are_listed_without_alerts() {
+    let paper = |name: &str, recent| EdgeRecord {
+        alert: false,
+        ..record(name, recent, None)
+    };
+    let records = [
+        record("最佳組合", window(Some(35.0), Some(30.0), Some(0.8)), None),
+        paper("缺數字", window(None, None, None)),
+        paper("費雪", window(Some(28.5), Some(30.0), Some(0.3))),
+        paper("營收加速", window(Some(33.0), Some(30.0), Some(0.6))),
+    ];
+    assert!(alerts(&records).is_empty());
+    assert_eq!(
+        weekly_lines(&records)[2..],
+        [
+            "• 最佳組合 近 24 個月（2024-10-28～2026-10-30，20 個偏移）：策略 35.00%／0050 30.00%，勝 0050 偏移 80%",
+            "紙上追蹤（不通知），近 24 個月：",
+            "• 營收加速：策略 33.00%／0050 30.00%（差 +3.00），勝 0050 偏移 60%",
+            "• ⚠️ 費雪：策略 28.50%／0050 30.00%（差 -1.50），勝 0050 偏移 30%",
+            "• 缺數字：策略 —／0050 —，勝 0050 偏移 —",
+        ]
+    );
+}
+
+/// 舊快取沒有 `alert` 欄位時視為要通知的策略。
+#[test]
+fn records_without_alert_default_to_alerting() {
+    let record = record("最佳組合", window(None, None, None), None);
+    let mut json = serde_json::to_value(&record).unwrap();
+    json.as_object_mut().unwrap().remove("alert");
+    assert_eq!(serde_json::from_value::<EdgeRecord>(json).unwrap(), record);
+}
+
 #[test]
 fn records_round_trip_through_json() {
     let records = vec![record(
@@ -211,17 +247,20 @@ impl StrategyGateway for FakeGateway {
 #[tokio::test]
 async fn check_runs_both_windows_and_collects_failures() {
     let strategies = vec![
-        AlertStrategy {
+        TrackedStrategy {
             name: "最佳組合".to_owned(),
             query: "preset=best&from=2019-01-02".to_owned(),
+            alert: true,
         },
-        AlertStrategy {
+        TrackedStrategy {
             name: "壞掉".to_owned(),
             query: "preset=fail".to_owned(),
+            alert: true,
         },
-        AlertStrategy {
+        TrackedStrategy {
             name: "只有近期".to_owned(),
             query: "preset=nofull".to_owned(),
+            alert: false,
         },
     ];
     let (records, failures) = check(&FakeGateway, &strategies, date(2026, 11, 2)).await;
@@ -236,7 +275,9 @@ async fn check_runs_both_windows_and_collects_failures() {
     );
     assert_eq!(records[1].name, "只有近期");
     assert_eq!(records[1].full, None);
-    assert_eq!(alerts(&records).len(), 2);
+    assert!(records[0].alert && !records[1].alert);
+    // 兩個都輸 0050，紙上追蹤的不告警。
+    assert_eq!(alerts(&records).len(), 1);
 }
 
 /// 預設的 `offset_edge` 回錯誤（不支援偏移掃描的 gateway）。
@@ -281,13 +322,15 @@ async fn report_stores_records_and_reports_failures() {
     }
     let key = "strategy_edge:test:79979";
     let strategies = vec![
-        AlertStrategy {
+        TrackedStrategy {
             name: "最佳組合".to_owned(),
             query: "preset=best".to_owned(),
+            alert: true,
         },
-        AlertStrategy {
+        TrackedStrategy {
             name: "壞掉".to_owned(),
             query: "preset=fail".to_owned(),
+            alert: true,
         },
     ];
     let error = report(&FakeGateway, &strategies, date(2026, 11, 2), key)
@@ -309,22 +352,22 @@ async fn report_stores_records_and_reports_failures() {
     assert!(load_from(key).await.is_empty());
 }
 
-/// 沒有要通知的具名策略、也沒有設定 `.env` 的策略時直接結束，不需要 gateway。
+/// 沒有具名策略、也沒有設定 `.env` 的策略時直接結束，不需要 gateway。
 #[tokio::test]
 #[cfg_attr(
     not(feature = "integration-tests"),
     ignore = "需要外部服務（PostgreSQL），請加 --features integration-tests 執行"
 )]
-async fn run_without_alert_strategies_is_noop() {
+async fn run_without_strategies_is_noop() {
     dotenvy::dotenv().ok();
     if crate::infra::database::ping().await.is_err() {
-        println!("跳過 run_without_alert_strategies_is_noop：無資料庫連接");
+        println!("跳過 run_without_strategies_is_noop：無資料庫連接");
         return;
     }
     let presets = PgStrategyPresetRepository::new().list().await.unwrap();
     let env_query = std::env::var(QUERY_ENV).unwrap_or_default();
-    if presets.iter().any(|preset| preset.alert) || !env_query.trim().is_empty() {
-        println!("跳過 run_without_alert_strategies_is_noop：已有要通知的策略");
+    if !presets.is_empty() || !env_query.trim().is_empty() {
+        println!("跳過 run_without_strategies_is_noop：已有具名策略");
         return;
     }
     run(date(2026, 11, 2)).await.unwrap();

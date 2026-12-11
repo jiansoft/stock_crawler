@@ -5,7 +5,7 @@
 use super::TOP;
 use crate::app::{
     event::taiwan_stock::{
-        strategy_alert::{AlertStrategy, NAME_ENV, QUERY_ENV, alert_strategies},
+        strategy_alert::{NAME_ENV, QUERY_ENV, TrackedStrategy, alert_strategies},
         strategy_edge::{self, EdgeRecord},
     },
     ports::{self, StrategyGateway, StrategyHolding, StrategyRebalance, StrategySettlement},
@@ -72,7 +72,7 @@ async fn load_section(
 /// 逐一取得策略持股與截至報告日的實盤；回測失敗略過該段，結算失敗僅略過累積行。
 async fn load_positions(
     gateway: &dyn StrategyGateway,
-    strategies: &[AlertStrategy],
+    strategies: &[TrackedStrategy],
     today: jiff::civil::Date,
 ) -> Vec<StrategyPosition> {
     let mut positions = Vec::new();

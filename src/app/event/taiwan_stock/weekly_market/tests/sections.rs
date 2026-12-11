@@ -318,6 +318,7 @@ fn strategy_lines_append_edge_check() {
     let day = |d| ymd(2026, 11, d).unwrap();
     let edges = vec![EdgeRecord {
         name: "最佳組合".to_owned(),
+        alert: true,
         checked: day(2),
         recent: EdgeWindow {
             from: day(2),

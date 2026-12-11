@@ -9,16 +9,14 @@ fn percent(value: Option<f64>) -> String {
 
 /// 一段期間的摘要文字：`近 24 個月（2024-10-28～2026-10-27，20 個偏移）：策略 X%／0050 Y%，勝 0050 偏移 Z%`。
 pub fn window_text(label: &str, window: &EdgeWindow) -> String {
-    let beat = window
-        .beat_rate
-        .map_or_else(|| "—".to_owned(), |rate| format!("{:.0}%", rate * 100.0));
     format!(
-        "{label}（{}～{}，{} 個偏移）：策略 {}／0050 {}，勝 0050 偏移 {beat}",
+        "{label}（{}～{}，{} 個偏移）：策略 {}／0050 {}，勝 0050 偏移 {}",
         window.from,
         window.to,
         window.offsets,
         percent(window.median_return),
-        percent(window.etf_median_return)
+        percent(window.etf_median_return),
+        beat_rate(window)
     )
 }
 
@@ -63,13 +61,10 @@ pub fn weekly_lines(records: &[EdgeRecord]) -> Vec<String> {
             first.checked
         ),
     ];
-    for record in records {
-        let mark = match verdict(&record.recent) {
-            Verdict::Weakened(_) => "⚠️ ",
-            Verdict::Holds | Verdict::Unknown => "",
-        };
+    for record in records.iter().filter(|record| record.alert) {
         lines.push(format!(
-            "• {mark}{} {}",
+            "• {}{} {}",
+            mark(&record.recent),
             record.display_name(),
             window_text(&recent_label(), &record.recent)
         ));
@@ -81,12 +76,58 @@ pub fn weekly_lines(records: &[EdgeRecord]) -> Vec<String> {
             ));
         }
     }
+    let mut paper: Vec<&EdgeRecord> = records.iter().filter(|record| !record.alert).collect();
+    if !paper.is_empty() {
+        // 缺數字的排最後。
+        paper.sort_by(|a, b| {
+            let gap = |record: &EdgeRecord| gap(&record.recent).unwrap_or(f64::NEG_INFINITY);
+            gap(b).total_cmp(&gap(a))
+        });
+        lines.push(format!("紙上追蹤（不通知），近 {RECENT_MONTHS} 個月："));
+        lines.extend(paper.into_iter().map(paper_line));
+    }
     lines
 }
-/// 優勢轉弱的策略各一則告警（標題、內容）。
+
+/// 近期轉弱的記號。
+fn mark(window: &EdgeWindow) -> &'static str {
+    match verdict(window) {
+        Verdict::Weakened(_) => "⚠️ ",
+        Verdict::Holds | Verdict::Unknown => "",
+    }
+}
+
+/// 策略年化中位數減 0050（百分點）；缺數字為 `None`。
+fn gap(window: &EdgeWindow) -> Option<f64> {
+    Some(window.median_return? - window.etf_median_return?)
+}
+
+/// 紙上追蹤的策略一行：`• 費雪：策略 X%／0050 Y%（差 Z），勝 0050 偏移 W%`。
+fn paper_line(record: &EdgeRecord) -> String {
+    let window = &record.recent;
+    let gap = gap(window).map_or_else(String::new, |gap| format!("（差 {gap:+.2}）"));
+    format!(
+        "• {}{}：策略 {}／0050 {}{gap}，勝 0050 偏移 {}",
+        mark(window),
+        record.display_name(),
+        percent(window.median_return),
+        percent(window.etf_median_return),
+        beat_rate(window)
+    )
+}
+
+/// 勝 0050 的偏移比例文字；沒有為「—」。
+fn beat_rate(window: &EdgeWindow) -> String {
+    window
+        .beat_rate
+        .map_or_else(|| "—".to_owned(), |rate| format!("{:.0}%", rate * 100.0))
+}
+
+/// 優勢轉弱的策略各一則告警（標題、內容）；紙上追蹤的策略不告警。
 pub fn alerts(records: &[EdgeRecord]) -> Vec<(String, String)> {
     records
         .iter()
+        .filter(|record| record.alert)
         .filter_map(|record| match verdict(&record.recent) {
             Verdict::Weakened(reasons) => Some((
                 format!("策略優勢轉弱：{}", record.display_name()),

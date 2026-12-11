@@ -37,6 +37,8 @@ pub(crate) enum StrategyEdgeVerdict {
 pub(crate) struct StrategyEdgeItem {
     /// 策略名稱。
     pub(crate) name: String,
+    /// 是否為換股通知的策略；false 為紙上追蹤，轉弱時不告警。
+    pub(crate) alert: bool,
     /// 檢查日；這不是即時重算結果。
     pub(crate) checked: String,
     /// 近 24 個月的分布。

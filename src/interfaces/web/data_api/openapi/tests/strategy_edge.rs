@@ -28,7 +28,7 @@ fn strategy_edge_contract() {
         ),
         (
             "StrategyEdgeItem",
-            vec!["name", "checked", "recent", "full", "verdict"],
+            vec!["name", "alert", "checked", "recent", "full", "verdict"],
         ),
         (
             "StrategyEdgeWindow",
