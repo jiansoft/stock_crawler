@@ -52,6 +52,14 @@ pub(crate) fn router() -> Router {
             axum::routing::get(handlers::financial_reports),
         )
         .route(
+            "/stocks/{symbol}/institutional-cost",
+            axum::routing::get(handlers::institutional_cost),
+        )
+        .route(
+            "/market/seasonality",
+            axum::routing::get(handlers::seasonality),
+        )
+        .route(
             "/stocks/{symbol}/financial-health",
             axum::routing::get(handlers::financial_health),
         )
@@ -226,6 +234,10 @@ pub(crate) fn router() -> Router {
         .route(
             "/portfolio/chip",
             axum::routing::get(handlers::portfolio_chip),
+        )
+        .route(
+            "/portfolio/correlation",
+            axum::routing::get(handlers::portfolio_correlation),
         )
         .route(
             "/portfolio/dividend-fill",

@@ -39,6 +39,7 @@ mod portfolio_scope;
 mod portfolio_target_revisions;
 mod rankings;
 mod relative_strength;
+mod risk_and_flows;
 mod screen_backtest;
 mod screening;
 mod signal_history;

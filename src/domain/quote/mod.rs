@@ -11,6 +11,8 @@ pub mod official_ratio;
 /// 同業比較（產業中位數與名次）。
 pub mod peer;
 // 相對強度（近 60／120／240 日加權報酬在上市櫃全體的百分位分數）。
+/// 法人買超均價（淨買賣超日的成交均價加權）。
+pub mod institutional_cost;
 pub mod relative_strength;
 /// 報價領域之倉儲介面。
 pub mod repository;
