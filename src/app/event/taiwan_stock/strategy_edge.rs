@@ -4,11 +4,11 @@
 //! 0050、但優勢偏薄（2019 起、次日開盤＋20 bps，換股日偏移中位數 31.77% vs 0050 30.36%，勝 0050 的
 //! 偏移 65%），而通知附的實盤累積從 10-01 才開始，看不出趨勢。這裡把手動重算改成排程：
 //!
-//! - 每月第一個交易日 07:30，對每個要通知的策略（與 [`super::strategy_alert`] 相同的清單）跑兩段換股日
-//!   偏移掃描：近 [`RECENT_MONTHS`] 個月與 [`FULL_FROM`] 起全期，成交假設一律次日開盤＋[`SLIPPAGE_BPS`] bps。
+//! - 每月第一個交易日 07:30，對全部具名策略（要通知的與紙上追蹤的，見 [`super::strategy_alert`]）跑兩段
+//!   換股日偏移掃描：近 [`RECENT_MONTHS`] 個月與 [`FULL_FROM`] 起全期，成交假設一律次日開盤＋[`SLIPPAGE_BPS`] bps。
 //! - 近 [`RECENT_MONTHS`] 個月的扣成本年化中位數低於 0050，或勝 0050 報酬的偏移比例不到
 //!   [`MIN_BEAT_RATE`] 時發 Telegram 告警，附上兩段數字與停用建議。**不會自動停用通知**：停用會改變對外
-//!   通知，由使用者確認。
+//!   通知，由使用者確認。紙上追蹤的策略（`alert` 為 false）本來就不通知，只存結果、不告警。
 //! - 結果存 Redis（[`REDIS_KEY`]），每週市場摘要附在策略一段。
 //!
 //! 回測引擎在 `interfaces::web::data_api`，這裡只透過 [`ports::StrategyGateway::offset_edge`] 取得分布。
@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 
 use self::message::log_records;
 pub use self::message::{alert_message, alerts, weekly_lines, window_text};
-use super::strategy_alert::{AlertStrategy, NAME_ENV, QUERY_ENV, alert_strategies};
+use super::strategy_alert::{NAME_ENV, QUERY_ENV, TrackedStrategy, tracked_strategies};
 use crate::{
     app::ports::{self, StrategyGateway, StrategyOffsetEdge},
     core::alert,
@@ -93,12 +93,20 @@ impl From<StrategyOffsetEdge> for EdgeWindow {
 pub struct EdgeRecord {
     /// 策略名稱（`.env` 那一組沒有名稱時為空）。
     pub name: String,
+    /// 是否為要通知的策略；`false` 為紙上追蹤，轉弱時不告警。舊快取沒有這個欄位，當時只檢查要通知的。
+    #[serde(default = "default_alert")]
+    pub alert: bool,
     /// 檢查日。
     pub checked: Date,
     /// 近 [`RECENT_MONTHS`] 個月。
     pub recent: EdgeWindow,
     /// [`FULL_FROM`] 起全期；失敗時為 `None`（只看近期一段）。
     pub full: Option<EdgeWindow>,
+}
+
+/// 舊快取沒有 `alert` 欄位時的值。
+fn default_alert() -> bool {
+    true
 }
 
 impl EdgeRecord {
@@ -185,7 +193,7 @@ pub fn is_first_trading_day(today: Date, holidays: &HashSet<Date>) -> bool {
 /// 對每個策略跑兩段偏移掃描；近期一段失敗的策略記入錯誤清單，全期一段失敗只記警告。
 pub(super) async fn check(
     gateway: &dyn StrategyGateway,
-    strategies: &[AlertStrategy],
+    strategies: &[TrackedStrategy],
     today: Date,
 ) -> (Vec<EdgeRecord>, Vec<String>) {
     let recent_from = today
@@ -222,6 +230,7 @@ pub(super) async fn check(
         };
         records.push(EdgeRecord {
             name: strategy.name.clone(),
+            alert: strategy.alert,
             checked: today,
             recent,
             full,
@@ -298,13 +307,13 @@ pub async fn run(today: Date) -> Result<()> {
         .list()
         .await
         .context("讀取具名策略失敗")?;
-    let strategies = alert_strategies(
+    let strategies = tracked_strategies(
         presets,
         std::env::var(QUERY_ENV).ok(),
         std::env::var(NAME_ENV).ok(),
     );
     if strategies.is_empty() {
-        tracing::info!("策略優勢檢查：沒有要通知的具名策略，也未設定 {QUERY_ENV}，略過");
+        tracing::info!("策略優勢檢查：沒有具名策略，也未設定 {QUERY_ENV}，略過");
         return Ok(());
     }
     let gateway = ports::strategy_gateway()?;
@@ -318,7 +327,7 @@ pub async fn run(today: Date) -> Result<()> {
 /// 有策略的近期回測失敗時回傳錯誤（其餘策略照常檢查與儲存）。
 async fn report(
     gateway: &dyn StrategyGateway,
-    strategies: &[AlertStrategy],
+    strategies: &[TrackedStrategy],
     today: Date,
     key: &str,
 ) -> Result<()> {

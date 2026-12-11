@@ -49,11 +49,23 @@ pub const QUERY_ENV: &str = "STRATEGY_ALERT_QUERY";
 /// 通知標題中的策略名稱環境變數；未設定時只寫「策略換股」。
 pub const NAME_ENV: &str = "STRATEGY_ALERT_NAME";
 
-/// 要通知的一個策略：名稱（通知標題用，可為空）與條件。
+/// 要追蹤的一個策略：名稱（通知標題用，可為空）、條件與是否通知。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct AlertStrategy {
+pub(super) struct TrackedStrategy {
     pub(super) name: String,
     pub(super) query: String,
+    /// 是否發通知；`false` 為紙上追蹤。
+    pub(super) alert: bool,
+}
+
+impl From<StrategyPreset> for TrackedStrategy {
+    fn from(preset: StrategyPreset) -> Self {
+        Self {
+            name: preset.name,
+            query: preset.query.trim().to_owned(),
+            alert: preset.alert,
+        }
+    }
 }
 
 /// 要通知的策略：`alert` 為 true 的具名策略（依名稱），再加上環境變數的那一組（條件空白或與某個
@@ -62,22 +74,33 @@ pub(super) fn alert_strategies(
     presets: Vec<StrategyPreset>,
     env_query: Option<String>,
     env_name: Option<String>,
-) -> Vec<AlertStrategy> {
-    let mut strategies: Vec<AlertStrategy> = presets
+) -> Vec<TrackedStrategy> {
+    let mut strategies: Vec<TrackedStrategy> = presets
         .into_iter()
         .filter(|preset| preset.alert)
-        .map(|preset| AlertStrategy {
-            name: preset.name,
-            query: preset.query.trim().to_owned(),
-        })
+        .map(TrackedStrategy::from)
         .collect();
     let query = env_query.unwrap_or_default().trim().to_owned();
     if !query.is_empty() && !strategies.iter().any(|strategy| strategy.query == query) {
-        strategies.push(AlertStrategy {
+        strategies.push(TrackedStrategy {
             name: env_name.unwrap_or_default().trim().to_owned(),
             query,
+            alert: true,
         });
     }
+    strategies
+}
+
+/// 全部要追蹤的策略：先列要通知的（見 [`alert_strategies`]），再列 `alert` 為 false 的具名策略（紙上
+/// 追蹤）。
+pub(super) fn tracked_strategies(
+    presets: Vec<StrategyPreset>,
+    env_query: Option<String>,
+    env_name: Option<String>,
+) -> Vec<TrackedStrategy> {
+    let (alerting, paper): (Vec<_>, Vec<_>) = presets.into_iter().partition(|preset| preset.alert);
+    let mut strategies = alert_strategies(alerting, env_query, env_name);
+    strategies.extend(paper.into_iter().map(TrackedStrategy::from));
     strategies
 }
 
@@ -158,10 +181,7 @@ pub async fn record_current_rebalance(preset_name: &str) -> Result<Option<(Date,
         .await
         .context("讀取具名策略失敗")?
         .with_context(|| format!("查無具名策略：{preset_name}"))?;
-    let strategy = AlertStrategy {
-        name: preset.name,
-        query: preset.query.trim().to_owned(),
-    };
+    let strategy = TrackedStrategy::from(preset);
     let Some(rebalance) = ports::strategy_gateway()?
         .latest_rebalance(&strategy.query)
         .await?
@@ -180,7 +200,7 @@ async fn notify(
     recorder: &dyn StrategyRebalanceRepository,
     fundamentals: &dyn HoldingFundamentalsQuery,
     overlap: &dyn OverlapNotifier,
-    strategies: &[AlertStrategy],
+    strategies: &[TrackedStrategy],
     today: Date,
 ) -> Result<()> {
     let mut failures: Vec<String> = Vec::new();
@@ -252,7 +272,7 @@ const UNNAMED_STRATEGY: &str = "STRATEGY_ALERT_QUERY";
 
 /// 換股紀錄：策略部位的新買進（在前）與續抱持股及權重；賣出的不記。
 fn rebalance_record(
-    strategy: &AlertStrategy,
+    strategy: &TrackedStrategy,
     rebalance: &StrategyRebalance,
 ) -> StrategyRebalanceRecord {
     StrategyRebalanceRecord {

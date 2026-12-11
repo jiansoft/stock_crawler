@@ -8,6 +8,7 @@ fn record(median: Option<f64>, beat_rate: Option<f64>) -> EdgeRecord {
     let date = date(2026, 10, 27);
     EdgeRecord {
         name: "最佳組合".to_owned(),
+        alert: true,
         checked: date,
         recent: EdgeWindow {
             from: date,
@@ -42,6 +43,7 @@ async fn response_contract_and_errors() {
         assert_eq!(response.status(), StatusCode::OK);
         let json = body(response).await;
         assert_eq!(json["strategies"][0]["verdict"], verdict);
+        assert_eq!(json["strategies"][0]["alert"], true);
         assert_eq!(
             json["strategies"][0]["recent"]["median_return"],
             serde_json::json!(median)

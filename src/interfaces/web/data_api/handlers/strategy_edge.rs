@@ -64,6 +64,7 @@ fn decode_response(json: &str) -> Response {
                     };
                     StrategyEdgeItem {
                         name: record.name,
+                        alert: record.alert,
                         checked: record.checked.to_string(),
                         recent: window(record.recent),
                         full: record.full.map(window),
