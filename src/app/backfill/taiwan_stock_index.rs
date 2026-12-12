@@ -86,10 +86,42 @@ pub async fn execute_for_date(date: Date) -> Result<usize> {
     Ok(upsert_for_date(tai_ex.data, date).await)
 }
 
+/// 依指定日期調用 TWSE API，回補該月份所有交易日的台股加權指數（手動補整月缺口用）。
+///
+/// 與 [`execute_for_date`] 相同：跳過 `SHARE` 快取檢查、不發送 Telegram 通知；
+/// 差別是寫入 TWSE 回傳的整月資料（只取與 `date` 同年同月的列）。
+///
+/// 回傳成功 upsert 的資料筆數。
+///
+/// # Errors
+/// 連線或回應解析失敗時回傳錯誤；`stat` 不是 OK（例如查無資料）時回傳 0。
+pub async fn execute_for_month(date: Date) -> Result<usize> {
+    let datetime = TaipeiDateTime::from_datetime(date.at(12, 0, 0, 0))
+        .unwrap_or_else(|_| TaipeiDateTime::now());
+
+    let tai_ex = twse::taiwan_capitalization_weighted_stock_index::visit(datetime).await?;
+    if tai_ex.stat.to_uppercase() != "OK" {
+        tracing::warn!("抓取加權股價指數 (month={date}) Finish taiex.Stat is not ok");
+        return Ok(0);
+    }
+
+    Ok(upsert_where(tai_ex.data, |day| {
+        day.year() == date.year() && day.month() == date.month()
+    })
+    .await)
+}
+
 /// 從 TWSE 整月資料中挑出與 `date` 相符的那一筆寫入資料庫並更新快取；回傳寫入筆數（0 或 1）。
 ///
 /// 格式不符的資料列略過；單筆寫入失敗只記錄錯誤。
 async fn upsert_for_date(data: Option<Vec<Vec<String>>>, date: Date) -> usize {
+    upsert_where(data, |day| day == date).await
+}
+
+/// 把 TWSE 整月資料中日期符合 `keep` 的列寫入資料庫並更新快取；回傳寫入筆數。
+///
+/// 格式不符的資料列略過；單筆寫入失敗只記錄錯誤。
+async fn upsert_where(data: Option<Vec<Vec<String>>>, keep: impl Fn(Date) -> bool) -> usize {
     let mut upserted_count: usize = 0;
 
     if let Some(data) = data {
@@ -99,8 +131,7 @@ async fn upsert_for_date(data: Option<Vec<Vec<String>>>, date: Date) -> usize {
                 None => continue,
             };
 
-            // TWSE 回傳整月資料，只處理與指定日期相符的那一筆。
-            if cmd.date != date {
+            if !keep(cmd.date) {
                 continue;
             }
 
