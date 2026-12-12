@@ -14,7 +14,9 @@ use crate::{
 ///
 /// 判斷依據是每股淨值與前一季完全相同、且與資產負債表不同；EPS 只有也與前一季相同時才改，
 /// 已由官方季報寫入的 EPS 不動。91 開頭的存託憑證 Yahoo 以不同股數計算每股淨值
-/// （911622 一律是官方的 2 倍），不校正。
+/// （911622 一律是官方的 2 倍），不校正。每股淨值是 0 的列不算「停在前一季」：兩季都是 0 時
+/// EPS 剛好相同就會被換成 Yahoo 的值（2018～2019 年曾把 1309 的 1.17 換成 0），
+/// 補 0 交給 [`fill_zero_from_yahoo`]，它不動 EPS。
 const REPAIR_LAGGING_PER_SHARE_SQL: &str = r#"
 UPDATE financial_statement AS f
 SET net_asset_value_per_share = b.book_value_per_share,
@@ -36,6 +38,7 @@ WHERE f.year = $1 AND f.quarter = $2
     AND p.security_code = f.security_code
     AND p.year = $3 AND p.quarter = $4
     AND f.net_asset_value_per_share = p.net_asset_value_per_share
+    AND f.net_asset_value_per_share <> 0
     AND b.book_value_per_share <> 0
     AND b.book_value_per_share <> f.net_asset_value_per_share
     AND f.security_code NOT LIKE '91%'

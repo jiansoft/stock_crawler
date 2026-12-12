@@ -213,6 +213,75 @@ async fn repair_lagging_per_share_only_fixes_rows_copied_from_previous_quarter()
     assert_eq!(values, [(dec!(28), dec!(2.4)), (dec!(27), dec!(3))]);
 }
 
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "integration-tests"),
+    ignore = "需要外部服務（PostgreSQL），請加 --features integration-tests 執行"
+)]
+async fn repair_lagging_per_share_skips_zero_book_values() {
+    dotenvy::dotenv().ok();
+    if database::ping().await.is_err() {
+        println!("跳過 repair_lagging_per_share_skips_zero_book_values：無資料庫連接");
+        return;
+    }
+    cleanup().await;
+    let repo = PgFinancialRepository::new();
+    // Q1、Q2 每股淨值都是 0、EPS 剛好相同（官方值）；Yahoo 的 Q2 EPS 是 0。
+    let zero_book = |quarter: &str| DomainFinancialStatement {
+        net_asset_value_per_share: Decimal::ZERO,
+        ..statement(quarter, dec!(1.17))
+    };
+    repo.batch_save_financial_statements(&[zero_book("Q1"), zero_book("Q2")])
+        .await
+        .expect("種入季報");
+    sqlx::query(
+        "INSERT INTO balance_sheet (stock_symbol, fiscal_year, period_type, quarter, book_value_per_share)
+         VALUES ($1, $2, 'single', 'Q2', 12.79)",
+    )
+    .bind(SYMBOL)
+    .bind(YEAR)
+    .execute(database::get_connection())
+    .await
+    .expect("種入資產負債表");
+    sqlx::query(
+        "INSERT INTO income_statement (stock_symbol, fiscal_year, period_type, quarter, eps)
+         VALUES ($1, $2, 'single', 'Q2', 0)",
+    )
+    .bind(SYMBOL)
+    .bind(YEAR)
+    .execute(database::get_connection())
+    .await
+    .expect("種入損益表");
+
+    let repaired = repo
+        .repair_lagging_per_share(YEAR, Quarter::Q2)
+        .await
+        .expect("repair_lagging_per_share");
+    let filled = repo
+        .fill_zero_from_yahoo(YEAR, Some(Quarter::Q2))
+        .await
+        .expect("fill_zero_from_yahoo");
+    let row = repo
+        .fetch_quarterly_statements(YEAR, Quarter::Q2)
+        .await
+        .expect("fetch_quarterly_statements")
+        .into_iter()
+        .find(|fs| fs.security_code == SYMBOL)
+        .expect("讀回季報");
+    cleanup().await;
+
+    assert_eq!(
+        (repaired, filled),
+        (0, 1),
+        "淨值為 0 不算停在前一季，交給補 0"
+    );
+    assert_eq!(
+        (row.net_asset_value_per_share, row.earnings_per_share),
+        (dec!(12.79), dec!(1.17)),
+        "只補每股淨值，官方 EPS 不被 Yahoo 的 0 蓋掉"
+    );
+}
+
 /// 種入一列 Yahoo 損益表（金額為千元、每股為元）。
 async fn seed_income(period_type: &str, quarter: &str, amounts: [i64; 5], per_share: [Decimal; 2]) {
     let [revenue, gross, operating, pre_tax, net] = amounts;
