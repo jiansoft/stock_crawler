@@ -17,17 +17,13 @@ fn parse_eps_html_parses_fixture_rows() {
 
     let result = parse_eps_html(FIXTURE, 2025, Quarter::Q3, |symbol| known.contains(&symbol));
 
-    // 有效列只有 2330 與 2317：表頭、備註、空代號與非追蹤代號（9998）都被略過。
-    assert_eq!(result.len(), 2);
+    // 有效列只有 2330：表頭、備註、空代號、非追蹤代號（9998）與 EPS 為 N/A 的 2317 都被略過。
+    assert_eq!(result.len(), 1);
 
     assert_eq!(result[0].stock_symbol, "2330");
     assert_eq!(result[0].year, 2025);
     assert_eq!(result[0].quarter, Quarter::Q3);
     assert_eq!(result[0].earnings_per_share, dec!(15.36));
-
-    // EPS 欄為「N/A」時以 0 落地，而不是讓整頁解析失敗。
-    assert_eq!(result[1].stock_symbol, "2317");
-    assert_eq!(result[1].earnings_per_share, Decimal::ZERO);
 }
 
 /// 與目標結構無關的頁面（維護頁、錯誤頁）應回傳空清單，不 panic。
