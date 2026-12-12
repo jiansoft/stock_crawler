@@ -286,6 +286,7 @@ WHERE q."year" >= $1::int - 1
 "#;
 
 /// 近兩年（`$1` 為今年）季報稅後淨利率或每股淨值是 0、Yahoo 單季報表卻有值的列數。
+/// 稅後淨利率以補值同樣的算法（四捨五入到小數兩位）判斷：淨利極小、算出來就是 0.00 的不算。
 /// 04:00 季報排程會補近 8 季，正常應為 0；Yahoo 兩天內才更新的不算（排程還沒跑到）。
 pub(super) const FILLABLE_STATEMENT_ZEROS_SQL: &str = r#"
 SELECT count(*)
@@ -297,7 +298,8 @@ LEFT JOIN balance_sheet AS b
     ON b.stock_symbol = f.security_code AND b.fiscal_year = f."year" AND b.quarter = f.quarter
     AND b.period_type = 'single' AND b.source = 'yahoo'
 WHERE f.quarter IN ('Q1', 'Q2', 'Q3', 'Q4') AND f."year" >= $1::int - 1
-  AND ((f.net_income = 0 AND i.net_income <> 0 AND i.updated_at < now() - interval '2 days')
+  AND ((f.net_income = 0 AND round(i.net_income * 100.0 / i.revenue, 2) <> 0
+         AND i.updated_at < now() - interval '2 days')
        OR (f.net_asset_value_per_share = 0 AND b.book_value_per_share <> 0
            AND b.updated_at < now() - interval '2 days' AND f.security_code NOT LIKE '91%'))
 "#;
