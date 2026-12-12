@@ -172,6 +172,7 @@ async fn test_backfill_closing_aggregate_for_date() {
 /// 手動回補台股加權指數時使用的預設日期。
 ///
 /// TWSE API 會依此日期回傳該月份所有交易日的指數資料。
+/// 可用環境變數 `MANUAL_TAIWAN_STOCK_INDEX_DATE` 覆蓋（資料健康週報列出缺指數的交易日時會提示）。
 const MANUAL_TAIWAN_STOCK_INDEX_DATE: &str = "2026-04-15";
 
 /// 手動回補指定月份的台股加權指數。
@@ -183,14 +184,18 @@ const MANUAL_TAIWAN_STOCK_INDEX_DATE: &str = "2026-04-15";
 ///
 /// 執行範例：
 /// `cargo test app::manual_backfill::quote::test_backfill_taiwan_stock_index -- --ignored --nocapture`
+/// 可用 `MANUAL_TAIWAN_STOCK_INDEX_DATE=2014-06-15` 指定月份。
 #[tokio::test]
 #[ignore]
 async fn test_backfill_taiwan_stock_index() {
     dotenvy::dotenv().ok();
     SHARE.load().await;
 
-    let date = Date::strptime("%Y-%m-%d", MANUAL_TAIWAN_STOCK_INDEX_DATE)
-        .expect("manual taiwan stock index date should be valid");
+    let raw = std::env::var("MANUAL_TAIWAN_STOCK_INDEX_DATE")
+        .unwrap_or_else(|_| MANUAL_TAIWAN_STOCK_INDEX_DATE.to_owned());
+    let date = Date::strptime("%Y-%m-%d", &raw).unwrap_or_else(|why| {
+        panic!("MANUAL_TAIWAN_STOCK_INDEX_DATE 應為 YYYY-MM-DD: {raw} {why}")
+    });
 
     tracing::debug!(
         "開始 app::manual_backfill::quote::test_backfill_taiwan_stock_index date={date}"

@@ -213,6 +213,174 @@ async fn repair_lagging_per_share_only_fixes_rows_copied_from_previous_quarter()
     assert_eq!(values, [(dec!(28), dec!(2.4)), (dec!(27), dec!(3))]);
 }
 
+/// 種入一列 Yahoo 損益表（金額為千元、每股為元）。
+async fn seed_income(period_type: &str, quarter: &str, amounts: [i64; 5], per_share: [Decimal; 2]) {
+    let [revenue, gross, operating, pre_tax, net] = amounts;
+    sqlx::query(
+        "INSERT INTO income_statement (stock_symbol, fiscal_year, period_type, quarter, revenue, gross_profit,
+             operating_profit, profit_before_tax, net_income, revenue_per_share, profit_before_tax_per_share)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+    )
+    .bind(SYMBOL)
+    .bind(YEAR)
+    .bind(period_type)
+    .bind(quarter)
+    .bind(revenue)
+    .bind(gross)
+    .bind(operating)
+    .bind(pre_tax)
+    .bind(net)
+    .bind(per_share[0])
+    .bind(per_share[1])
+    .execute(database::get_connection())
+    .await
+    .expect("種入損益表");
+}
+
+/// 讀回指定期別的（毛利率, 營益率, 稅前淨利率, 稅後淨利率, 每股營收, 每股稅前盈餘, 每股淨值）。
+async fn ratios(
+    quarter: &str,
+) -> (
+    Decimal,
+    Decimal,
+    Decimal,
+    Decimal,
+    Decimal,
+    Decimal,
+    Decimal,
+) {
+    sqlx::query_as(
+        r#"SELECT gross_profit, operating_profit_margin, "pre-tax_income", net_income, sales_per_share,
+                  profit_before_tax, net_asset_value_per_share
+           FROM financial_statement WHERE security_code = $1 AND "year" = $2 AND quarter = $3"#,
+    )
+    .bind(SYMBOL)
+    .bind(i64::from(YEAR))
+    .bind(quarter)
+    .fetch_one(database::get_connection())
+    .await
+    .expect("讀回財報")
+}
+
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "integration-tests"),
+    ignore = "需要外部服務（PostgreSQL），請加 --features integration-tests 執行"
+)]
+async fn fill_zero_from_yahoo_only_fills_zero_fields() {
+    dotenvy::dotenv().ok();
+    if database::ping().await.is_err() {
+        println!("跳過 fill_zero_from_yahoo_only_fills_zero_fields：無資料庫連接");
+        return;
+    }
+    cleanup().await;
+    let repo = PgFinancialRepository::new();
+    // Q1 的毛利率、稅後淨利率、每股營收、每股稅前盈餘、每股淨值是 0；營益率、稅前淨利率已有官方值。
+    let zeros = |quarter: &str| DomainFinancialStatement {
+        gross_profit: Decimal::ZERO,
+        net_income: Decimal::ZERO,
+        sales_per_share: Decimal::ZERO,
+        profit_before_tax: Decimal::ZERO,
+        net_asset_value_per_share: Decimal::ZERO,
+        ..statement(quarter, dec!(2))
+    };
+    repo.batch_save_financial_statements(&[zeros("Q1"), zeros("")])
+        .await
+        .expect("種入季報與年報");
+    seed_income(
+        "single",
+        "Q1",
+        [1000, 400, 150, 210, 180],
+        [dec!(12.5), dec!(2.1)],
+    )
+    .await;
+    seed_income(
+        "annual",
+        "A",
+        [4000, 1700, 600, 800, 700],
+        [dec!(50), dec!(8)],
+    )
+    .await;
+    for (quarter, book_value) in [("Q1", dec!(31)), ("Q4", dec!(33))] {
+        sqlx::query(
+            "INSERT INTO balance_sheet (stock_symbol, fiscal_year, period_type, quarter, book_value_per_share)
+             VALUES ($1, $2, 'single', $3, $4)",
+        )
+        .bind(SYMBOL)
+        .bind(YEAR)
+        .bind(quarter)
+        .bind(book_value)
+        .execute(database::get_connection())
+        .await
+        .expect("種入資產負債表");
+    }
+
+    let mut filled = Vec::new();
+    for quarter in [
+        Some(Quarter::Q1),
+        Some(Quarter::Q1),
+        None,
+        Some(Quarter::Q2),
+    ] {
+        filled.push(
+            repo.fill_zero_from_yahoo(YEAR, quarter)
+                .await
+                .expect("fill_zero_from_yahoo"),
+        );
+    }
+    let quarterly = ratios("Q1").await;
+    let annual = ratios("").await;
+
+    // 再以 Yahoo 基本資料頁的形式（三欄為 0）批次寫入：毛利率照新值，三欄保留原值。
+    repo.batch_save_financial_statements(&[DomainFinancialStatement {
+        gross_profit: dec!(41),
+        ..zeros("Q1")
+    }])
+    .await
+    .expect("再次寫入 Q1");
+    let rewritten = ratios("Q1").await;
+    cleanup().await;
+
+    assert_eq!(filled, [1, 0, 1, 0], "已補過的列與沒有季報的季別不再更新");
+    assert_eq!(
+        quarterly,
+        (
+            dec!(40),
+            dec!(20),
+            dec!(21),
+            dec!(18),
+            dec!(12.5),
+            dec!(2.1),
+            dec!(31)
+        )
+    );
+    assert_eq!(
+        annual,
+        (
+            dec!(42.5),
+            dec!(20),
+            dec!(21),
+            dec!(17.5),
+            dec!(50),
+            dec!(8),
+            dec!(33)
+        )
+    );
+    assert_eq!(
+        rewritten,
+        (
+            dec!(41),
+            dec!(20),
+            dec!(21),
+            dec!(18),
+            dec!(12.5),
+            dec!(2.1),
+            Decimal::ZERO
+        ),
+        "每股淨值照新值寫入；稅後淨利率、每股營收、每股稅前盈餘不被 0 覆蓋"
+    );
+}
+
 #[tokio::test]
 #[cfg_attr(
     not(feature = "integration-tests"),

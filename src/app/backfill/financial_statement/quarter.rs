@@ -125,15 +125,42 @@ async fn process_target_report(target_report: ReportQuarter) -> Result<usize> {
         |stock_symbol| async move { yahoo::profile::visit(&stock_symbol).await },
     )
     .await?;
-    let repaired = financial_repo
-        .repair_lagging_per_share(target_report.year, target_report.quarter)
-        .await?;
+    let (repaired, zero_filled) = repair_recent_quarters(&financial_repo, target_report).await?;
     tracing::info!(
-        "季報每股淨值／EPS 校正結束: report={}-{} repaired={repaired}",
+        "季報每股淨值／EPS 校正與補缺結束: report={}-{} repaired={repaired} zero_filled={zero_filled}",
         target_report.year,
         target_report.quarter
     );
-    Ok(filled + usize::try_from(repaired)?)
+    Ok(filled + usize::try_from(repaired + zero_filled)?)
+}
+
+/// 以 Yahoo 三大報表校正與補缺時往回處理的季數（含目標季）。
+///
+/// Yahoo 三大報表常比官方季報晚幾週到，只處理目標季時，晚到的季度就再也不會被校正或補值
+/// （例如 6669 2025Q2 的每股淨值一直停在 Q1 的 532.13）。
+const RECENT_REPAIR_QUARTERS: usize = 8;
+
+/// 從目標季往回 [`RECENT_REPAIR_QUARTERS`] 季：校正停在前一季的每股淨值與 EPS、
+/// 再補仍為 0 的欄位，回傳（校正列數, 補值列數）。
+///
+/// 由新到舊處理：連續幾季都停在同一個值時，較新的一季先比對到還沒校正的前一季才會命中。
+async fn repair_recent_quarters(
+    financial_repo: &PgFinancialRepository,
+    target_report: ReportQuarter,
+) -> Result<(u64, u64)> {
+    let mut report = target_report;
+    let mut repaired = 0;
+    let mut zero_filled = 0;
+    for _ in 0..RECENT_REPAIR_QUARTERS {
+        repaired += financial_repo
+            .repair_lagging_per_share(report.year, report.quarter)
+            .await?;
+        zero_filled += financial_repo
+            .fill_zero_from_yahoo(report.year, Some(report.quarter))
+            .await?;
+        report = report.previous();
+    }
+    Ok((repaired, zero_filled))
 }
 
 /// 逐筆向 Yahoo 取 profile，批次寫回後記下成功快取。

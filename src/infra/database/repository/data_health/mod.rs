@@ -52,6 +52,26 @@ async fn count_between(sql: &'static str, from: Date, to: Date, label: &str) -> 
         .with_context(|| format!("Failed to count {label} {from}~{to}"))
 }
 
+/// 執行回傳日期清單、不帶參數的查詢。
+async fn fetch_dates(sql: &'static str, label: &str) -> Result<Vec<Date>> {
+    Ok(sqlx::query_scalar::<_, jiff_sqlx::Date>(sql)
+        .fetch_all(database::get_connection())
+        .await
+        .with_context(|| format!("Failed to fetch {label}"))?
+        .into_iter()
+        .map(from_wire)
+        .collect())
+}
+
+/// 執行以今年為參數、只回傳一個 `count(*)` 的查詢。
+async fn count_since_year(sql: &'static str, current_year: i32, label: &str) -> Result<i64> {
+    sqlx::query_scalar(sql)
+        .bind(current_year)
+        .fetch_one(database::get_connection())
+        .await
+        .with_context(|| format!("Failed to count {label}"))
+}
+
 /// 集保級距最新週、該週列數與千張大戶最新週 400 張空值檔數（[`HOLDER_LEVEL_HEALTH_SQL`]）。
 async fn fetch_holder_level_health<'e>(
     executor: impl sqlx::PgExecutor<'e>,
@@ -247,6 +267,20 @@ impl DataHealthRepository for PgDataHealthRepository {
             market_forward_return_drift,
             etf_nav_counts,
             stale_etf_profiles,
+            index_missing_days: fetch_dates(INDEX_MISSING_DAYS_SQL, "index missing days").await?,
+            index_orphan_days: fetch_dates(INDEX_ORPHAN_DAYS_SQL, "index orphan days").await?,
+            lagging_book_values: count_since_year(
+                LAGGING_BOOK_VALUES_SQL,
+                current_year,
+                "lagging book values",
+            )
+            .await?,
+            fillable_statement_zeros: count_since_year(
+                FILLABLE_STATEMENT_ZEROS_SQL,
+                current_year,
+                "fillable statement zeros",
+            )
+            .await?,
         })
     }
 }

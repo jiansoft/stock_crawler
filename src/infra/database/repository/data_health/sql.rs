@@ -240,3 +240,64 @@ WHERE CASE
       END
 ORDER BY s.stock_symbol
 "#;
+
+/// 日線有 500 檔以上報價、卻沒有加權指數（`index` 的 `TAIEX`）的交易日，由舊到新。
+///
+/// 看整段歷史：2014-06 整月缺指數多年沒被發現，大盤回檔、季節性與報酬指數都會少這段。
+pub(super) const INDEX_MISSING_DAYS_SQL: &str = r#"
+SELECT d."Date"
+FROM (SELECT "Date" FROM "DailyQuotes" GROUP BY "Date" HAVING count(*) >= 500) AS d
+WHERE NOT EXISTS (
+    SELECT 1 FROM "index" AS i WHERE i.category = 'TAIEX' AND i.date = d."Date"
+)
+ORDER BY 1
+"#;
+
+/// 日線開始之後，有加權指數、當天卻沒有任何日線的日期（例如 2017-09-09 的錯誤列），由舊到新。
+pub(super) const INDEX_ORPHAN_DAYS_SQL: &str = r#"
+SELECT i.date
+FROM "index" AS i
+WHERE i.category = 'TAIEX'
+  AND i.date >= (SELECT min("Date") FROM "DailyQuotes")
+  AND NOT EXISTS (SELECT 1 FROM "DailyQuotes" AS q WHERE q."Date" = i.date)
+ORDER BY 1
+"#;
+
+/// 近兩年（`$1` 為今年）季報每股淨值與前一季完全相同、同季 Yahoo 資產負債表卻不同的列數
+/// （排除 91 開頭的存託憑證）。04:00 季報排程會校正近 8 季，正常應為 0；
+/// Yahoo 兩天內才更新的不算（排程還沒跑到）。
+pub(super) const LAGGING_BOOK_VALUES_SQL: &str = r#"
+WITH q AS (
+    SELECT security_code, "year", quarter, net_asset_value_per_share AS nav,
+           lag(net_asset_value_per_share) OVER (PARTITION BY security_code ORDER BY "year", quarter) AS previous
+    FROM financial_statement
+    WHERE quarter IN ('Q1', 'Q2', 'Q3', 'Q4') AND "year" >= $1::int - 2
+)
+SELECT count(*)
+FROM q
+JOIN balance_sheet AS b
+    ON b.stock_symbol = q.security_code AND b.fiscal_year = q."year" AND b.quarter = q.quarter
+    AND b.period_type = 'single' AND b.source = 'yahoo'
+WHERE q."year" >= $1::int - 1
+  AND q.nav = q.previous AND q.nav <> 0
+  AND b.book_value_per_share <> 0 AND b.book_value_per_share <> q.nav
+  AND b.updated_at < now() - interval '2 days'
+  AND q.security_code NOT LIKE '91%'
+"#;
+
+/// 近兩年（`$1` 為今年）季報稅後淨利率或每股淨值是 0、Yahoo 單季報表卻有值的列數。
+/// 04:00 季報排程會補近 8 季，正常應為 0；Yahoo 兩天內才更新的不算（排程還沒跑到）。
+pub(super) const FILLABLE_STATEMENT_ZEROS_SQL: &str = r#"
+SELECT count(*)
+FROM financial_statement AS f
+LEFT JOIN income_statement AS i
+    ON i.stock_symbol = f.security_code AND i.fiscal_year = f."year" AND i.quarter = f.quarter
+    AND i.period_type = 'single' AND i.source = 'yahoo' AND i.revenue > 0
+LEFT JOIN balance_sheet AS b
+    ON b.stock_symbol = f.security_code AND b.fiscal_year = f."year" AND b.quarter = f.quarter
+    AND b.period_type = 'single' AND b.source = 'yahoo'
+WHERE f.quarter IN ('Q1', 'Q2', 'Q3', 'Q4') AND f."year" >= $1::int - 1
+  AND ((f.net_income = 0 AND i.net_income <> 0 AND i.updated_at < now() - interval '2 days')
+       OR (f.net_asset_value_per_share = 0 AND b.book_value_per_share <> 0
+           AND b.updated_at < now() - interval '2 days' AND f.security_code NOT LIKE '91%'))
+"#;

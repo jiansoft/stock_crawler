@@ -198,6 +198,10 @@ impl FinancialRepository for PgFinancialRepository {
         financial_statement::repair_lagging_per_share(year, quarter).await
     }
 
+    async fn fill_zero_from_yahoo(&self, year: i32, quarter: Option<Quarter>) -> Result<u64> {
+        financial_statement::fill_zero_from_yahoo(year, quarter).await
+    }
+
     async fn fetch_roe_or_roa_equal_to_zero(
         &self,
         year: Option<i32>,

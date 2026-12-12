@@ -8,7 +8,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, postgres::PgRow};
 
-pub use self::mutation::repair_lagging_per_share;
+pub use self::mutation::{fill_zero_from_yahoo, repair_lagging_per_share};
 pub use self::query::{
     fetch_annual, fetch_cumulative_eps, fetch_quarterly, fetch_roe_or_roa_equal_to_zero,
     fetch_without_annual,

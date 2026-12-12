@@ -53,6 +53,12 @@ pub trait FinancialRepository: Send + Sync {
     /// 改用同季損益表的值。沒有三大報表的股票不處理。
     async fn repair_lagging_per_share(&self, year: i32, quarter: Quarter) -> Result<u64>;
 
+    /// 以 Yahoo 三大報表補齊指定期別仍為 0 的財報欄位，回傳更新的列數。
+    ///
+    /// `quarter` 為 `None` 時處理年報。只補原值為 0 的欄位：三率與每股營收、每股稅前盈餘取自
+    /// 損益表，每股淨值取自資產負債表；金融保險業的毛利率、營益率與存託憑證的每股淨值不補。
+    async fn fill_zero_from_yahoo(&self, year: i32, quarter: Option<Quarter>) -> Result<u64>;
+
     /// 取得季度財報中 ROE、ROA 或每股淨值為零的數據。
     async fn fetch_roe_or_roa_equal_to_zero(
         &self,
