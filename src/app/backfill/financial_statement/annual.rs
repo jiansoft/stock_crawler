@@ -31,7 +31,8 @@ pub async fn execute() -> Result<()> {
 }
 
 /// 排程入口去掉週末判斷後的流程：一週一次的略過旗標 → 抓 wespai 年報 →
-/// 只寫入資料庫還沒有的普通股 → 補 ROE／ROA 為 0 的列 → 設旗標。
+/// 只寫入資料庫還沒有的普通股 → 以 Yahoo 補該年度仍為 0 的欄位 →
+/// 補 ROE／ROA 為 0 的列 → 設旗標。
 async fn run() -> Result<()> {
     let cache_key = ANNUAL_SKIP_KEY;
     let is_jump = crate::infra::nosql::redis::CLIENT
@@ -48,11 +49,10 @@ async fn run() -> Result<()> {
     }
 
     let financial_repo = PgFinancialRepository::new();
+    let annual_year = profits[0].year;
 
     // 依據年份讀取現有的年度財報
-    let annual = financial_repo
-        .fetch_annual_statements(profits[0].year)
-        .await?;
+    let annual = financial_repo.fetch_annual_statements(annual_year).await?;
     // 將現有的年度財報建立為以 "股票代碼-年度-季度" 為鍵值的 HashMap，供過濾使用
     let exist_fs: std::collections::HashMap<String, DomainFinancialStatement> = annual
         .into_iter()
@@ -90,6 +90,13 @@ async fn run() -> Result<()> {
             why
         );
     }
+
+    // 年度 EPS 流程會先建一列只有 EPS 的年報，上面「只寫入還沒有的」就跳過它，
+    // 三率與每股淨值因此一直是 0；改以 Yahoo 年度損益表與 Q4 資產負債表補齊。
+    let zero_filled = financial_repo
+        .fill_zero_from_yahoo(annual_year, None)
+        .await?;
+    tracing::info!("年報補缺結束: year={annual_year} zero_filled={zero_filled}");
 
     update_roe_and_roa_for_zero_values(None).await?;
 
