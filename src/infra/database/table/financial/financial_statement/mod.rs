@@ -1,5 +1,6 @@
 //! `financial_statement` 資料表：財報模型、各來源轉換，以及寫入（[`mutation`]）與查詢（[`query`]）。
 
+mod book_value_refresh;
 mod mutation;
 mod query;
 

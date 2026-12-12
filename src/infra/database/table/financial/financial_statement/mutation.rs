@@ -5,6 +5,7 @@ use anyhow::{Result, anyhow};
 use sqlx::{QueryBuilder, postgres::PgQueryResult};
 
 use super::FinancialStatement;
+use super::book_value_refresh::{BookValueCorrection, refresh_price_to_book};
 use crate::{
     core::{declare::Quarter, util::datetime::ReportQuarter},
     infra::database,
@@ -42,22 +43,39 @@ WHERE f.year = $1 AND f.quarter = $2
     AND b.book_value_per_share <> 0
     AND b.book_value_per_share <> f.net_asset_value_per_share
     AND f.security_code NOT LIKE '91%'
+RETURNING f.security_code, f."year" AS year, f.quarter,
+    p.net_asset_value_per_share AS old_value, f.net_asset_value_per_share AS new_value
 "#;
 
 /// 校正誤植成前一季數值的每股淨值與 EPS，回傳校正的列數。
 ///
+/// 同一個交易內一併重算校正前用錯淨值算出的日線股價淨值比、歷史紀錄與淨值比分位
+/// （見 [`refresh_price_to_book`]）。
+///
 /// # Errors
-/// SQL 執行失敗時回傳錯誤。
+/// SQL 執行失敗時回傳錯誤，交易回滾、什麼都不改。
 pub async fn repair_lagging_per_share(year: i32, quarter: Quarter) -> Result<u64> {
     let previous = ReportQuarter::new(year, quarter).previous();
-    let result = sqlx::query(REPAIR_LAGGING_PER_SHARE_SQL)
+    let mut tx = database::get_connection().begin().await?;
+    let corrections: Vec<BookValueCorrection> = sqlx::query_as(REPAIR_LAGGING_PER_SHARE_SQL)
         .bind(year)
         .bind(quarter.to_string())
         .bind(previous.year)
         .bind(previous.quarter.to_string())
-        .execute(database::get_connection())
+        .fetch_all(&mut *tx)
         .await?;
-    Ok(result.rows_affected())
+    let refresh = refresh_price_to_book(&mut tx, &corrections).await?;
+    tx.commit().await?;
+    if !corrections.is_empty() {
+        tracing::info!(
+            "{year} {quarter} 校正每股淨值 {} 列，重算日線淨值比 {} 列、歷史紀錄 {} 列、淨值比分位 {} 列",
+            corrections.len(),
+            refresh.daily_quotes,
+            refresh.history_records,
+            refresh.percentiles
+        );
+    }
+    Ok(corrections.len() as u64)
 }
 
 /// 以 Yahoo 三大報表補齊指定期別仍為 0 的財報欄位。
@@ -80,9 +98,13 @@ WITH src AS (
         round(i.net_income * 100.0 / i.revenue, 2) AS net_margin,
         i.revenue_per_share,
         i.profit_before_tax_per_share,
-        NULLIF(b.book_value_per_share, 0) AS book_value_per_share
+        NULLIF(b.book_value_per_share, 0) AS book_value_per_share,
+        NULLIF(q4.net_asset_value_per_share, 0) AS q4_book_value
     FROM financial_statement AS f
     LEFT JOIN stocks AS st ON st.stock_symbol = f.security_code
+    LEFT JOIN financial_statement AS q4
+        ON $2::text = '' AND q4.security_code = f.security_code
+        AND q4.year = f.year AND q4.quarter = 'Q4'
     LEFT JOIN income_statement AS i
         ON i.stock_symbol = f.security_code
         AND i.fiscal_year = $1::int AND i.period_type = $3::text AND i.quarter = $4::text
@@ -92,7 +114,7 @@ WITH src AS (
         AND b.fiscal_year = $1::int AND b.quarter = $5::text
         AND b.period_type = 'single' AND b.source = 'yahoo'
     WHERE f.year = $1::int AND f.quarter = $2::text
-        AND (i.stock_symbol IS NOT NULL OR b.stock_symbol IS NOT NULL)
+        AND (i.stock_symbol IS NOT NULL OR b.stock_symbol IS NOT NULL OR q4.serial IS NOT NULL)
 ), next AS (
     SELECT f.serial,
         CASE WHEN f.gross_profit = 0 AND NOT s.financial
@@ -107,8 +129,9 @@ WITH src AS (
             THEN COALESCE(s.revenue_per_share, 0) ELSE f.sales_per_share END AS sales_per_share,
         CASE WHEN f.profit_before_tax = 0
             THEN COALESCE(s.profit_before_tax_per_share, 0) ELSE f.profit_before_tax END AS profit_before_tax,
-        CASE WHEN f.net_asset_value_per_share = 0 AND NOT s.depositary
-            THEN COALESCE(s.book_value_per_share, 0) ELSE f.net_asset_value_per_share END AS net_asset_value_per_share
+        CASE WHEN f.net_asset_value_per_share = 0
+            THEN COALESCE(CASE WHEN NOT s.depositary THEN s.book_value_per_share END, s.q4_book_value, 0)
+            ELSE f.net_asset_value_per_share END AS net_asset_value_per_share
     FROM financial_statement AS f
     JOIN src AS s ON s.serial = f.serial
 )
@@ -132,7 +155,8 @@ WHERE f.serial = n.serial
 
 /// 以 Yahoo 三大報表補齊指定期別仍為 0 的財報欄位，回傳更新的列數。
 ///
-/// `quarter` 為 `None` 時處理年報（`quarter = ''`），用年度損益表與 Q4 資產負債表。
+/// `quarter` 為 `None` 時處理年報（`quarter = ''`），用年度損益表與 Q4 資產負債表；
+/// Yahoo 沒有 Q4 資產負債表時，每股淨值沿用同年 Q4 季報（年底淨值就是 Q4 季底淨值，存託憑證也適用）。
 ///
 /// # Errors
 /// SQL 執行失敗時回傳錯誤。

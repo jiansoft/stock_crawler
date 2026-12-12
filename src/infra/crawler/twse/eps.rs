@@ -11,7 +11,7 @@ use scraper::{Html, Selector};
 
 use crate::{
     core::declare::{Quarter, StockExchangeMarket},
-    core::util::{self, convert::FromValue, datetime},
+    core::util::{self, datetime},
     infra::cache::SHARE,
     infra::crawler::twse,
 };
@@ -25,7 +25,7 @@ pub struct Eps {
     pub quarter: Quarter,
     /// 股票代號。
     pub stock_symbol: String,
-    /// 每股稅後淨利
+    /// 基本每股盈餘：Q1 為單季，Q2～Q4 為當年累計（來源原樣）。
     pub earnings_per_share: Decimal,
 }
 
@@ -102,8 +102,8 @@ pub async fn visit(
 /// # 解析規則
 /// - MOPS 回應中可能有多個 `<table>`（各產業一表），全部掃描。
 /// - 只吃「恰好 9 個 `<td>`」的列：表頭、產業小標與備註列自然被略過。
-/// - `tds[0]`＝股票代號、`tds[3]`＝每股稅後淨利（EPS）；
-///   EPS 無法解析時以 0 落地（來源偶爾出現 `N/A` 或空欄）。
+/// - `tds[0]`＝股票代號、`tds[3]`＝基本每股盈餘：Q1 是單季、Q2～Q4 是**當年累計**；
+///   無法解析（來源偶爾出現 `N/A` 或空欄）的列略過，不以 0 落地——0 會被當成累計值拿去相減。
 /// - `is_known_symbol` 過濾非追蹤中的代號（例如已下市或非股票類）。
 fn parse_eps_html(
     html: &str,
@@ -137,14 +137,16 @@ fn parse_eps_html(
                 continue;
             }
 
-            let eps = Eps::new(
+            let Ok(earnings_per_share) = util::text::parse_decimal(&tds[3], None) else {
+                continue;
+            };
+
+            result.push(Eps::new(
                 stock_symbol.to_string(),
                 year,
                 quarter,
-                tds[3].to_string().get_decimal(None),
-            );
-
-            result.push(eps);
+                earnings_per_share,
+            ));
         }
     }
 

@@ -8,20 +8,26 @@
 //! [`util::datetime::eps_report_quarter_targets_for_listed_and_otc`] 根據
 //! 上市/上櫃公司的季報申報截止日與「季末隔天起即可預抓」規則推導目標季度清單，
 //! 避免在截止日前過早切換主季度，同時也能提早收錄已公告的下一季資料。
+//!
+//! 公開資訊觀測站 Q2～Q4 的 EPS 是當年累計。單季值以「本季累計 − 資料庫已收錄的前幾季單季」還原
+//! （Q4 與 Yahoo 同樣是全年減前三季）；前幾季在資料庫**沒有收齊**時改減來源站的上一季累計，
+//! 以前直接減已收錄的部分，缺 Q1 的股票 Q2 會把累計值當單季寫入（例如 6825 2026Q2 0.78）。
+//! 累計相減受加權股數變動影響，與損益表的單季 EPS 常差 0.01～0.1，所以只在缺前幾季時才用。
+//! 只寫入還沒收錄的股票，已收錄的值不覆寫。
 
 use crate::core::util::datetime::TaipeiDateTime;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::{
     app::backfill::acl::FinancialStatementAclMapper,
-    core::declare::StockExchangeMarket,
+    core::declare::{Quarter, StockExchangeMarket},
     core::util::{self, datetime::ReportQuarter},
-    domain::registry::repository::StockRepository,
+    domain::financial::repository::FinancialRepository,
     infra::crawler::twse,
     infra::database::repository::financial::PgFinancialRepository,
-    infra::database::repository::stock::PgStockRepository,
 };
 use anyhow::Result;
+use rust_decimal::Decimal;
 use scopeguard::defer;
 
 /// <summary>
@@ -49,18 +55,26 @@ pub async fn execute() -> Result<()> {
     Ok(())
 }
 
-/// <summary>
-/// 處理單一目標季度的季 EPS 抓取流程。
-/// </summary>
+/// 處理單一目標季度：找出還沒收錄的股票與前幾季已收錄的 EPS，再逐一市場抓取寫回。
 async fn process_target_report(target_report: ReportQuarter) -> Result<()> {
-    let quarter = target_report.quarter.to_string();
-    let stock_repo = PgStockRepository::new();
-
-    // 取得指定季度中，缺漏財務報表的證券代號清單 (Vec<String>)
-    let without_fs_stocks = stock_repo
-        .fetch_stocks_without_financial_statement(target_report.year, &quarter)
-        .await?;
-    let without_financial_stocks: HashSet<String> = without_fs_stocks.into_iter().collect();
+    let financial_repo = PgFinancialRepository::new();
+    let recorded: HashSet<String> = financial_repo
+        .fetch_quarterly_statements(target_report.year, target_report.quarter)
+        .await?
+        .into_iter()
+        .map(|fs| fs.security_code)
+        .collect();
+    let mut earlier = HashMap::new();
+    for quarter in target_report.quarter.smaller_quarters() {
+        let statements = financial_repo
+            .fetch_quarterly_statements(target_report.year, quarter)
+            .await?;
+        for fs in statements {
+            let entry: &mut EarlierQuarters = earlier.entry(fs.security_code).or_default();
+            entry.sum += fs.earnings_per_share;
+            entry.count += 1;
+        }
+    }
 
     for market in [
         StockExchangeMarket::Listed,
@@ -70,7 +84,8 @@ async fn process_target_report(target_report: ReportQuarter) -> Result<()> {
             market,
             target_report.year,
             target_report.quarter,
-            &without_financial_stocks,
+            &recorded,
+            &earlier,
         )
         .await
         {
@@ -88,38 +103,56 @@ async fn process_target_report(target_report: ReportQuarter) -> Result<()> {
     Ok(())
 }
 
-/// <summary>
-/// 依市場抓取指定季度的 EPS，並寫回 `financial_statement`。
-/// </summary>
-/// <param name="market">目標市場類型 (上市或上櫃)</param>
-/// <param name="year">目標財報年度</param>
-/// <param name="quarter">目標財報季度</param>
-/// <param name="without_financial_stocks">尚未寫入該季度財報的股票代號集合</param>
+/// 同一年度、目標季之前已收錄的單季 EPS。
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+struct EarlierQuarters {
+    /// 單季 EPS 合計。
+    sum: Decimal,
+    /// 已收錄的季數。
+    count: usize,
+}
+
+/// 依市場抓取指定季度的 EPS，還原成單季值後寫入還沒收錄（不在 `recorded`）的股票。
+///
+/// `earlier` 是資料庫已收錄的前幾季；收齊時以累計減掉它們，沒收齊時改減來源站的上一季累計，
+/// 兩者都沒有（上一季 N/A、當季才上市櫃）就略過。
 async fn process_eps(
     market: StockExchangeMarket,
     year: i32,
-    quarter: crate::core::declare::Quarter,
-    without_financial_stocks: &HashSet<String>,
+    quarter: Quarter,
+    recorded: &HashSet<String>,
+    earlier: &HashMap<String, EarlierQuarters>,
 ) -> Result<()> {
-    use crate::domain::financial::repository::FinancialRepository;
-
     let financial_repo = PgFinancialRepository::new();
-    let eps = twse::eps::visit(market, year, quarter).await?;
+    let cumulative = twse::eps::visit(market, year, quarter).await?;
+    let previous_cumulative: HashMap<String, Decimal> = if quarter == Quarter::Q1 {
+        HashMap::new()
+    } else {
+        twse::eps::visit(market, year, quarter.previous())
+            .await?
+            .into_iter()
+            .map(|e| (e.stock_symbol, e.earnings_per_share))
+            .collect()
+    };
 
-    for mut e in eps {
-        if !without_financial_stocks.contains(&e.stock_symbol) {
-            // 不在清單內代表該股票的目標季度資料已收錄。
+    for mut e in cumulative {
+        if recorded.contains(&e.stock_symbol) {
+            // 目標季度已收錄。
             continue;
         }
-
-        if e.quarter != crate::core::declare::Quarter::Q1 {
-            // Q2~Q4 在來源站通常是累計 EPS，需扣掉前面季度後還原為單季值。
-            let smaller_quarters = quarter.smaller_quarters();
-            let before_eps = financial_repo
-                .fetch_cumulative_eps(&e.stock_symbol, year, smaller_quarters)
-                .await?;
-            e.earnings_per_share -= before_eps;
-        }
+        let Some(single) = single_quarter_eps(
+            quarter,
+            e.earnings_per_share,
+            earlier.get(&e.stock_symbol).copied().unwrap_or_default(),
+            previous_cumulative.get(&e.stock_symbol).copied(),
+        ) else {
+            tracing::info!(
+                "{} {year} {quarter} 前幾季沒收齊也沒有上一季累計 EPS，無法還原單季值，略過",
+                e.stock_symbol
+            );
+            continue;
+        };
+        e.earnings_per_share = single;
 
         // 透過防腐層轉譯器，直接將 DTO 轉為領域實體
         let fs = FinancialStatementAclMapper::from_eps(e);
@@ -127,14 +160,29 @@ async fn process_eps(
         if let Err(why) = financial_repo.save_earnings_per_share(&fs).await {
             tracing::error!("{:?}", why);
         }
-
-        tracing::debug!(
-            "financial_statement earnings_per_share executed successfully. \r\n{:#?}",
-            fs
-        );
     }
 
     Ok(())
+}
+
+/// 由公開資訊觀測站的 EPS 還原單季 EPS。
+///
+/// Q1 的來源值就是單季；Q2～Q4 的來源值是累計：前幾季在資料庫收齊時減掉它們的合計，
+/// 否則減來源站的上一季累計，兩者都沒有時回傳 `None`。
+fn single_quarter_eps(
+    quarter: Quarter,
+    cumulative: Decimal,
+    earlier: EarlierQuarters,
+    previous_cumulative: Option<Decimal>,
+) -> Option<Decimal> {
+    let needed = quarter.smaller_quarters().len();
+    if needed == 0 {
+        return Some(cumulative);
+    }
+    if earlier.count == needed {
+        return Some(cumulative - earlier.sum);
+    }
+    previous_cumulative.map(|previous| cumulative - previous)
 }
 
 #[cfg(test)]
