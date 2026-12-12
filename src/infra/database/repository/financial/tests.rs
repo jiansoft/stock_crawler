@@ -18,6 +18,9 @@ async fn cleanup() {
         "DELETE FROM balance_sheet WHERE stock_symbol = $1",
         "DELETE FROM income_statement WHERE stock_symbol = $1",
         r#"DELETE FROM "Revenue" WHERE "SecurityCode" = $1"#,
+        r#"DELETE FROM "DailyQuotes" WHERE stock_symbol = $1"#,
+        "DELETE FROM quote_history_record WHERE security_code = $1",
+        "DELETE FROM daily_pb_percentile WHERE stock_symbol = $1",
         "DELETE FROM stocks WHERE stock_symbol = $1",
     ] {
         let _ = sqlx::query(sql).bind(SYMBOL).execute(pool).await;
@@ -218,6 +221,98 @@ async fn repair_lagging_per_share_only_fixes_rows_copied_from_previous_quarter()
     not(feature = "integration-tests"),
     ignore = "需要外部服務（PostgreSQL），請加 --features integration-tests 執行"
 )]
+async fn repair_lagging_per_share_refreshes_price_to_book() {
+    dotenvy::dotenv().ok();
+    if database::ping().await.is_err() {
+        println!("跳過 repair_lagging_per_share_refreshes_price_to_book：無資料庫連接");
+        return;
+    }
+    cleanup().await;
+    let pool = database::get_connection();
+    let repo = PgFinancialRepository::new();
+    // Q2 每股淨值停在 Q1 的 20、Yahoo 是 25；Q2 季報 2020-08-14 寫入。
+    let book_value = |quarter: &str| DomainFinancialStatement {
+        net_asset_value_per_share: dec!(20),
+        ..statement(quarter, dec!(1))
+    };
+    repo.batch_save_financial_statements(&[book_value("Q1"), book_value("Q2")])
+        .await
+        .expect("種入季報");
+    for sql in [
+        "UPDATE financial_statement SET created_time = '2020-08-14' WHERE security_code = $1 AND quarter = 'Q2'",
+        "INSERT INTO balance_sheet (stock_symbol, fiscal_year, period_type, quarter, book_value_per_share)
+         VALUES ($1, 2020, 'single', 'Q2', 25)",
+        // 08-01 在 Q2 季報公布前（用 Q1 淨值是對的）；08-20 用了停在前一季的 20；08-21 是官方值、不是收盤 ÷ 20。
+        r#"INSERT INTO "DailyQuotes" ("Date", stock_symbol, "ClosingPrice", "TradingVolume", "price-to-book_ratio")
+           VALUES ('2020-08-01', $1, 50, 1000, 2.5), ('2020-08-20', $1, 50, 1000, 2.5),
+                  ('2020-08-21', $1, 62, 1000, 2.9)"#,
+        r#"INSERT INTO quote_history_record (security_code, maximum_price, maximum_price_date_on, minimum_price,
+               minimum_price_date_on, "maximum_price-to-book_ratio", "maximum_price-to-book_ratio_date_on",
+               "minimum_price-to-book_ratio", "minimum_price-to-book_ratio_date_on")
+           VALUES ($1, 62, '2020-08-21', 50, '2020-08-01', 2.9, '2020-08-21', 2.0, '2020-08-20')"#,
+        "INSERT INTO daily_pb_percentile (date, stock_symbol, pb, pb_percentile, samples)
+         VALUES ('2020-08-20', $1, 2.5, 50, 500)",
+    ] {
+        sqlx::query(sql)
+            .bind(SYMBOL)
+            .execute(pool)
+            .await
+            .expect("種入測試資料");
+    }
+
+    let repaired = repo
+        .repair_lagging_per_share(YEAR, Quarter::Q2)
+        .await
+        .expect("repair_lagging_per_share");
+    let ratios: Vec<(String, Decimal)> = sqlx::query_as(
+        r#"SELECT "Date"::text, "price-to-book_ratio" FROM "DailyQuotes" WHERE stock_symbol = $1 ORDER BY "Date""#,
+    )
+    .bind(SYMBOL)
+    .fetch_all(pool)
+    .await
+    .expect("讀回日線");
+    let lowest: (Decimal, String) = sqlx::query_as(
+        r#"SELECT "minimum_price-to-book_ratio", "minimum_price-to-book_ratio_date_on"::text
+           FROM quote_history_record WHERE security_code = $1"#,
+    )
+    .bind(SYMBOL)
+    .fetch_one(pool)
+    .await
+    .expect("讀回歷史紀錄");
+    let percentiles: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM daily_pb_percentile WHERE stock_symbol = $1")
+            .bind(SYMBOL)
+            .fetch_one(pool)
+            .await
+            .expect("讀回淨值比分位");
+    cleanup().await;
+
+    assert_eq!(repaired, 1);
+    assert_eq!(
+        ratios,
+        [
+            ("2020-08-01".to_string(), dec!(2.5)),
+            ("2020-08-20".to_string(), dec!(2.0)),
+            ("2020-08-21".to_string(), dec!(2.9)),
+        ],
+        "只改公布後、等於收盤 ÷ 舊淨值的那天：50 ÷ 25 = 2.0"
+    );
+    assert_eq!(
+        lowest,
+        (dec!(2.0), "2020-08-20".to_string()),
+        "最低紀錄日落在修正期間，以重算後的日線重找"
+    );
+    assert_eq!(
+        percentiles, 0,
+        "修正期間起的分位重算；樣本不足 480 筆不寫入"
+    );
+}
+
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "integration-tests"),
+    ignore = "需要外部服務（PostgreSQL），請加 --features integration-tests 執行"
+)]
 async fn repair_lagging_per_share_skips_zero_book_values() {
     dotenvy::dotenv().ok();
     if database::ping().await.is_err() {
@@ -329,6 +424,52 @@ async fn ratios(
     .fetch_one(database::get_connection())
     .await
     .expect("讀回財報")
+}
+
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "integration-tests"),
+    ignore = "需要外部服務（PostgreSQL），請加 --features integration-tests 執行"
+)]
+async fn fill_zero_from_yahoo_uses_q4_book_value_for_annual_rows() {
+    dotenvy::dotenv().ok();
+    if database::ping().await.is_err() {
+        println!("跳過 fill_zero_from_yahoo_uses_q4_book_value_for_annual_rows：無資料庫連接");
+        return;
+    }
+    cleanup().await;
+    let repo = PgFinancialRepository::new();
+    // 沒有任何 Yahoo 報表：年報每股淨值是 0、Q4 季報有官方值。
+    repo.batch_save_financial_statements(&[
+        DomainFinancialStatement {
+            net_asset_value_per_share: Decimal::ZERO,
+            ..statement("", dec!(2))
+        },
+        DomainFinancialStatement {
+            net_asset_value_per_share: dec!(27.35),
+            ..statement("Q4", dec!(0.5))
+        },
+    ])
+    .await
+    .expect("種入年報與 Q4 季報");
+
+    let annual_filled = repo
+        .fill_zero_from_yahoo(YEAR, None)
+        .await
+        .expect("fill_zero_from_yahoo 年報");
+    let quarter_filled = repo
+        .fill_zero_from_yahoo(YEAR, Some(Quarter::Q4))
+        .await
+        .expect("fill_zero_from_yahoo Q4");
+    let annual = ratios("").await;
+    cleanup().await;
+
+    assert_eq!(
+        (annual_filled, quarter_filled),
+        (1, 0),
+        "年報沿用 Q4 季報；季報本身沒有後備"
+    );
+    assert_eq!(annual.6, dec!(27.35), "年底淨值就是 Q4 季底淨值");
 }
 
 #[tokio::test]
