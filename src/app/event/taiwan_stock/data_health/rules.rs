@@ -388,3 +388,62 @@ pub(super) fn lagging_problems(lagging: Option<&[LaggingStatement]>) -> Vec<Stri
         listed.join("、")
     )]
 }
+
+/// 日期清單最多列出幾天，其餘以「…」表示。
+const INDEX_DAYS_LISTED: usize = 5;
+
+/// 列出前 [`INDEX_DAYS_LISTED`] 天，超過時接「…」。
+fn listed_days(days: &[Date]) -> String {
+    let listed = days
+        .iter()
+        .take(INDEX_DAYS_LISTED)
+        .map(Date::to_string)
+        .collect::<Vec<_>>()
+        .join("、");
+    if days.len() > INDEX_DAYS_LISTED {
+        format!("{listed}…")
+    } else {
+        listed
+    }
+}
+
+/// 加權指數缺交易日（整段歷史）與沒有日線的指數列。
+pub(super) fn index_problems(snapshot: &DataHealthSnapshot) -> Vec<String> {
+    let mut problems = Vec::new();
+    if let Some(first) = snapshot.index_missing_days.first() {
+        problems.push(format!(
+            "{} 個交易日沒有加權指數：{}；請以 MANUAL_TAIWAN_STOCK_INDEX_DATE={first} 逐月跑 test_backfill_taiwan_stock_index",
+            snapshot.index_missing_days.len(),
+            listed_days(&snapshot.index_missing_days)
+        ));
+    }
+    if !snapshot.index_orphan_days.is_empty() {
+        problems.push(format!(
+            "{} 天有加權指數、當天卻沒有任何日線：{}（多半是錯誤列，確認後刪除）",
+            snapshot.index_orphan_days.len(),
+            listed_days(&snapshot.index_orphan_days)
+        ));
+    }
+    problems
+}
+
+/// 近兩年季報每股淨值停在前一季、或稅後淨利率／每股淨值是 0 但 Yahoo 有值。
+pub(super) fn statement_field_problems(snapshot: &DataHealthSnapshot) -> Vec<String> {
+    let mut problems = Vec::new();
+    if snapshot.lagging_book_values > 0 {
+        problems.push(format!(
+            "{} 列季報每股淨值停在前一季（Yahoo 資產負債表不同）",
+            snapshot.lagging_book_values
+        ));
+    }
+    if snapshot.fillable_statement_zeros > 0 {
+        problems.push(format!(
+            "{} 列季報稅後淨利率或每股淨值是 0、Yahoo 已有值",
+            snapshot.fillable_statement_zeros
+        ));
+    }
+    if !problems.is_empty() {
+        problems.push("請跑 test_repair_financial_statements_from_yahoo".to_string());
+    }
+    problems
+}

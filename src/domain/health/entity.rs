@@ -122,4 +122,12 @@ pub struct DataHealthSnapshot {
     pub etf_nav_counts: Vec<EtfNavDayCount>,
     /// 基本資料（`etf_profile`）在期限前就沒再更新、或上市已久仍沒有基本資料的 ETF 代號。
     pub stale_etf_profiles: Vec<String>,
+    /// 整段歷史中，日線有 500 檔以上報價、卻沒有加權指數的交易日，由舊到新。
+    pub index_missing_days: Vec<Date>,
+    /// 日線開始之後，有加權指數、當天卻沒有任何日線的日期，由舊到新。
+    pub index_orphan_days: Vec<Date>,
+    /// 近兩年季報每股淨值停在前一季（與前一季相同、Yahoo 資產負債表不同）的列數。
+    pub lagging_book_values: i64,
+    /// 近兩年季報稅後淨利率或每股淨值是 0、Yahoo 單季報表卻有值的列數。
+    pub fillable_statement_zeros: i64,
 }

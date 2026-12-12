@@ -12,6 +12,7 @@ mod host_summary;
 mod http_errors;
 mod lagging;
 mod periodic;
+mod reference_data;
 mod slow_acquire;
 mod slow_queries;
 mod trading;
@@ -137,7 +138,7 @@ fn a_healthy_week_reports_no_problems() {
 
     let message = report(day(4), day(10), &checks);
     assert!(
-        message.starts_with("資料健康週報 2026\\-10\\-04～2026\\-10\\-10\n全部 12 項正常"),
+        message.starts_with("資料健康週報 2026\\-10\\-04～2026\\-10\\-10\n全部 14 項正常"),
         "{message}"
     );
     assert!(!message.contains("⚠️"));
