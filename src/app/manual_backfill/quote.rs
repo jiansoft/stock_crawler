@@ -8,7 +8,7 @@
 //!   依 [`MANUAL_CLOSING_AGGREGATE_DATE`] 重跑每日收盤事件匯總，包含收盤報價回補、
 //!   缺漏補齊、均線、最後交易日報價、估價、殖利率排行與市值重算。
 //! - `test_backfill_taiwan_stock_index`：
-//!   依 [`MANUAL_TAIWAN_STOCK_INDEX_DATE`] 回補指定日期的台股加權指數，
+//!   依 [`MANUAL_TAIWAN_STOCK_INDEX_DATE`] 回補該日所在月份每個交易日的台股加權指數，
 //!   跳過快取檢查後 upsert 寫入 `Index` 並更新快取。
 //! - `test_backfill_quote_history_for_symbols`：
 //!   依 [`MANUAL_QUOTE_HISTORY_SYMBOLS`] 與月份區間（皆可用同名環境變數覆寫），
@@ -179,7 +179,8 @@ const MANUAL_TAIWAN_STOCK_INDEX_DATE: &str = "2026-04-15";
 ///
 /// 此測試等同把原本的 `backfill::taiwan_stock_index::tests::test_execute`
 /// 集中到手動回補檔。它會使用 [`MANUAL_TAIWAN_STOCK_INDEX_DATE`] 呼叫 TWSE
-/// 加權股價指數來源，將該月份所有交易日的指數 upsert 回 `Index`，並更新記憶體快取。
+/// 加權股價指數來源，將該月份所有交易日的指數 upsert 回 `Index`，並更新記憶體快取
+/// （`execute_for_month`；`execute_for_date` 只寫那一天，日期落在假日時什麼都不寫）。
 /// 回補模式會跳過快取檢查，確保所有資料都寫入資料庫。
 ///
 /// 執行範例：
@@ -201,11 +202,11 @@ async fn test_backfill_taiwan_stock_index() {
         "開始 app::manual_backfill::quote::test_backfill_taiwan_stock_index date={date}"
     );
 
-    let upserted_count = taiwan_stock_index::execute_for_date(date)
+    let upserted_count = taiwan_stock_index::execute_for_month(date)
         .await
         .expect("manual taiwan stock index backfill failed");
 
-    tracing::debug!(
+    println!(
         "結束 app::manual_backfill::quote::test_backfill_taiwan_stock_index date={date} upserted_count={upserted_count}"
     );
 }

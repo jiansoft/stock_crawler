@@ -241,6 +241,57 @@ mod mock_sources {
         );
         cleanup(&dates).await;
     }
+
+    /// 整月回補寫入同年同月的每個交易日，其他月份與格式不符的列略過；
+    /// stat 不是 OK 時寫 0 筆、HTTP 錯誤往上傳。
+    #[tokio::test]
+    #[cfg_attr(
+        not(feature = "integration-tests"),
+        ignore = "需要外部服務（PostgreSQL），請加 --features integration-tests 執行"
+    )]
+    async fn execute_for_month_writes_every_day_of_the_month() {
+        dotenvy::dotenv().ok();
+        if crate::infra::database::ping().await.is_err() {
+            println!("跳過 execute_for_month_writes_every_day_of_the_month：無資料庫連接");
+            return;
+        }
+        let dates = [day(8, 1), day(8, 2), day(9, 1)];
+        cleanup(&dates).await;
+        let server = index_server(
+            200,
+            serde_json::json!({
+                "stat": "OK",
+                "data": [
+                    row("78/08/01", "9,700.00"),
+                    row("78/08/02", "9,800.00"),
+                    row("78/09/01", "9,900.00"),
+                    ["78/08/03"]
+                ]
+            }),
+        )
+        .await;
+        let empty = index_server(200, serde_json::json!({ "stat": "查無資料" })).await;
+        let broken = index_server(500, serde_json::json!({})).await;
+
+        let written = with_origins(&[(TWSE, &server.uri())], execute_for_month(day(8, 15)))
+            .await
+            .expect("execute_for_month");
+        let none = with_origins(&[(TWSE, &empty.uri())], execute_for_month(day(8, 15)))
+            .await
+            .expect("stat 非 OK 不算錯誤");
+        let failed = with_origins(&[(TWSE, &broken.uri())], execute_for_month(day(8, 15))).await;
+
+        assert_eq!((written, none), (2, 0));
+        assert!(failed.is_err(), "連線錯誤要往上傳");
+        assert_eq!(
+            saved(&dates).await,
+            vec![
+                (dates[0], Decimal::new(9_700, 0)),
+                (dates[1], Decimal::new(9_800, 0))
+            ]
+        );
+        cleanup(&dates).await;
+    }
 }
 
 #[tokio::test]
