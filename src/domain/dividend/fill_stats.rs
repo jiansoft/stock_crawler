@@ -3,7 +3,7 @@
 //! 2026-10 研究（T13）顯示現金殖利率（要回補的缺口大小）最能區分填息快慢，
 //! 沒有自身歷史的股票可拿同組的中位數當參考。純計算、不做 I/O。
 //!
-//! 只統計除權息後已滿 [`MATURE_TRADING_DAYS`](crate::domain::dividend::fill_stats::MATURE_TRADING_DAYS) 個交易日的事件，各期間填息率與中位數用同一批母體，
+//! 只統計除權息後已滿 [`MATURE_TRADING_DAYS`] 個交易日的事件，各期間填息率與中位數用同一批母體，
 //! 才不會被剛除息、還沒機會填息的事件拉低。
 
 use anyhow::Result;

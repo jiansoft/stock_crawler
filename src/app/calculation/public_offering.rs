@@ -5,8 +5,8 @@
 //! 公告沒有扣款日與還款日，依券商作業慣例推算：申購截止日的次一營業日扣款，抽籤日的次一營業日
 //! 退還未中籤款項（休市日取自證交所休市日表）。
 //!
-//! 三個來源都是外部網站，[`load`](crate::app::calculation::public_offering::load) 把它們合併快取
-//! [`SOURCE_TTL`](crate::app::calculation::public_offering::SOURCE_TTL)，資料 API 不會每次都打。
+//! 三個來源都是外部網站，[`load`] 把它們合併快取
+//! [`SOURCE_TTL`]，資料 API 不會每次都打。
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};

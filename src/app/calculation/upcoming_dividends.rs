@@ -1,7 +1,7 @@
 //! 持股未來已公告的除權息：逐日查除權息、只留持股，依合計股數算預估入帳與配股。
 //!
 //! 週六每週市場摘要的「下週持股除權息」與 `/portfolio/upcoming-dividends` 共用。除權息日沿用
-//! 08:00 除權息清單的依日期查詢（[`DividendRepository::fetch_stocks_with_dividends_on_date`](crate::domain::dividend::repository::DividendRepository::fetch_stocks_with_dividends_on_date)），
+//! 08:00 除權息清單的依日期查詢（[`DividendRepository::fetch_stocks_with_dividends_on_date`]），
 //! 只含已公告除權息日的事件；不推估、不扣二代健保與稅。
 
 use jiff::ToSpan;
