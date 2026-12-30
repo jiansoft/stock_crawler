@@ -479,7 +479,7 @@ jobs:
     - name: Add Coverage PR Comment
       # 將產生的 code-coverage-results.md 發布至 Pull Request 作為置頂留言
       # recreate: true 確保在同一個 PR 重複 push 時自動就地更新該則留言，避免洗版
-      uses: marocchino/sticky-pull-request-comment@v3
+      uses: marocchino/sticky-pull-request-comment@v4
       if: github.event_name == 'pull_request'
       with:
         recreate: true
