@@ -29,7 +29,7 @@ pub fn compute(bars: &[PriceBar], benchmark: &[PriceBar]) -> TrackingStats {
                     && b.close > 0.0
                     && a.close.is_finite()
                     && b.close.is_finite())
-                .then(|| ((a.date, b.date), b.close / a.close - 1.0))
+                .then_some(((a.date, b.date), b.close / a.close - 1.0))
             })
             .collect()
     };

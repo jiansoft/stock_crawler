@@ -147,7 +147,7 @@ pub fn summarize(lots: Vec<LotChange>) -> ContributionSummary {
 }
 
 fn percent(gain: f64, base: f64) -> Option<f64> {
-    (base > 0.0).then(|| gain / base * 100.0)
+    (base > 0.0).then_some(gain / base * 100.0)
 }
 
 #[cfg(test)]

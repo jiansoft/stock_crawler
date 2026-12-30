@@ -150,7 +150,7 @@ pub(super) fn weigh(rows: &mut [PeriodRow], weighting: Weighting, max_weight: Op
             .fold((0.0, 0.0), |(sum, total), (value, weight)| {
                 (sum + value, total + weight)
             });
-        row.avg_return = (total > 0.0).then(|| sum / total * (1.0 - row.cash));
+        row.avg_return = (total > 0.0).then_some(sum / total * (1.0 - row.cash));
     }
 }
 

@@ -70,8 +70,8 @@ pub fn cost(days: &[FlowDay], window: usize) -> FlowCost {
             _ => {}
         }
     }
-    result.buy_price = (buy_priced > 0).then(|| buy_value / buy_priced as f64);
-    result.sell_price = (sell_priced > 0).then(|| sell_value / sell_priced as f64);
+    result.buy_price = (buy_priced > 0).then_some(buy_value / buy_priced as f64);
+    result.sell_price = (sell_priced > 0).then_some(sell_value / sell_priced as f64);
     result
 }
 

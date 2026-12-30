@@ -228,7 +228,7 @@ pub async fn load_taiex(
 pub fn regime(points: &[(Date, f64)]) -> Option<MarketRegime> {
     let &(date, close) = points.first()?;
     let closes = closes_of(points);
-    let percent = |from: f64| (from > 0.0).then(|| (close / from - 1.0) * 100.0);
+    let percent = |from: f64| (from > 0.0).then_some((close / from - 1.0) * 100.0);
 
     let moving_averages: Vec<MovingAverageState> = MA_DAYS
         .iter()

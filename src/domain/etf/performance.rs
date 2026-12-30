@@ -180,7 +180,7 @@ fn period_return(bars: &[PriceBar], from: Date) -> Option<f64> {
     }
     let base = bars.iter().rev().find(|bar| bar.date <= from)?;
     let last = bars.last()?;
-    (base.close > 0.0).then(|| (last.close / base.close - 1.0) * 100.0)
+    (base.close > 0.0).then_some((last.close / base.close - 1.0) * 100.0)
 }
 
 fn annualized(bars: &[PriceBar], from: Option<Date>, years: f64) -> Option<f64> {
@@ -238,7 +238,7 @@ fn beta(returns: &[(Date, f64)], benchmark: &[(Date, f64)]) -> Option<f64> {
         .map(|(r, b)| (r - mean_r) * (b - mean_b))
         .sum::<f64>();
     let var = pairs.iter().map(|(_, b)| (b - mean_b).powi(2)).sum::<f64>();
-    (var > 0.0).then(|| cov / var)
+    (var > 0.0).then_some(cov / var)
 }
 
 #[cfg(test)]

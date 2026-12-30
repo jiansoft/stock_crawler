@@ -178,7 +178,7 @@ pub fn classify(symbol: &str, name: &str, hint: &ClassifyHint<'_>) -> Classifica
         Some('L') => Strategy::Leveraged,
         Some('R') => Strategy::Inverse,
         Some('U') => Strategy::Commodity,
-        Some('B' | 'C' | 'D') => Strategy::Bond,
+        Some('B'..='D') => Strategy::Bond,
         _ if name.contains("正2") => Strategy::Leveraged,
         _ if name.contains("反1") => Strategy::Inverse,
         _ if name.starts_with('期') || contains_any(COMMODITY_WORDS) => Strategy::Commodity,

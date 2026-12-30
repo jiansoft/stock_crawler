@@ -67,7 +67,7 @@ pub(super) fn return_since(
     let adjusted = adjust_bars(bars, adjustments);
     let base = adjusted.iter().rev().find(|bar| bar.date <= since)?;
     let last = adjusted.last()?;
-    (base.close > 0.0 && last.close > 0.0).then(|| (last.close / base.close - 1.0) * 100.0)
+    (base.close > 0.0 && last.close > 0.0).then_some((last.close / base.close - 1.0) * 100.0)
 }
 
 /// 目前持股與 [`ETF_BENCHMARK`] 從換股日收盤到 `until` 的還原報酬（%）。只是附加資訊：查詢失敗的
@@ -126,7 +126,7 @@ pub(super) fn weighted_return(row: &PeriodRow, returns: &HashMap<String, f64>) -
         .fold((0.0, 0.0), |(sum, total), (value, share)| {
             (sum + value, total + share)
         });
-    (total > 0.0).then(|| sum / total * (1.0 - row.cash))
+    (total > 0.0).then_some(sum / total * (1.0 - row.cash))
 }
 
 /// 最後一次換股、還沒滿持有天數的持股：各檔權重、是否為新買進、換股日至今的報酬（`returns`，見

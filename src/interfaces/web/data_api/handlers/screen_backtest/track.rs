@@ -283,7 +283,7 @@ fn strategy_return(
         .fold((0.0, 0.0), |(sum, weight), (value, w)| {
             (sum + value, weight + w)
         });
-    (known > 0.0).then(|| weighted / known * total / 100.0)
+    (known > 0.0).then_some(weighted / known * total / 100.0)
 }
 
 #[cfg(test)]

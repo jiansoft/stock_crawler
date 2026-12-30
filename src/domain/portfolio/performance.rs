@@ -86,7 +86,7 @@ pub fn risk_stats(pairs: &[(f64, f64)]) -> Option<RiskStats> {
     let mean_d = mean_p - mean_m;
     let var_d = sample(&mut pairs.iter().map(|pair| (pair.0 - pair.1 - mean_d).powi(2)));
     let annual_sd = |variance: f64| percent(variance.sqrt() * TRADING_DAYS_PER_YEAR.sqrt());
-    let beta = (var_m > 0.0).then(|| cov / var_m);
+    let beta = (var_m > 0.0).then_some(cov / var_m);
     Some(RiskStats {
         days: pairs.len(),
         beta: beta.map(round2),
