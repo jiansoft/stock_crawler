@@ -47,7 +47,7 @@ jobs:
     - name: Install Rust toolchain
       uses: dtolnay/rust-toolchain@stable
       with:
-        toolchain: 1.95.0
+        toolchain: 1.101.0
         components: rustfmt
     - name: Check formatting
       run: cargo fmt --all -- --check
@@ -62,11 +62,11 @@ jobs:
       fail-fast: false
       matrix:
         # 同一套檢查跑兩個編譯器版本：
-        # - 1.95.0（MSRV）：驗證 Cargo.toml 宣告的 rust-version 是真的可編譯，
+        # - 1.101.0（MSRV）：驗證 Cargo.toml 宣告的 rust-version 是真的可編譯，
         #   而不是只寫在 manifest 裡的裝飾品。
         # - stable（最新穩定版）：提早發現新版編譯器/新 lint 造成的破壞，
         #   不必等到日後升級 MSRV 時才一次爆出來。
-        toolchain: ["1.95.0", "stable"]
+        toolchain: ["1.101.0", "stable"]
     steps:
     - uses: actions/checkout@v7
     - name: Install Rust toolchain
@@ -135,7 +135,7 @@ jobs:
     - name: Install Rust toolchain
       uses: dtolnay/rust-toolchain@stable
       with:
-        toolchain: 1.95.0
+        toolchain: 1.101.0
     - name: Rust cache
       uses: Swatinem/rust-cache@v2
 
@@ -164,7 +164,7 @@ jobs:
     - name: Install Rust toolchain
       uses: dtolnay/rust-toolchain@stable
       with:
-        toolchain: 1.95.0
+        toolchain: 1.101.0
     - name: Rust cache
       uses: Swatinem/rust-cache@v2
 
@@ -229,7 +229,7 @@ jobs:
     - name: Install Rust toolchain
       uses: dtolnay/rust-toolchain@stable
       with:
-        toolchain: 1.95.0
+        toolchain: 1.101.0
         components: rustfmt, clippy
     - name: Rust cache
       uses: Swatinem/rust-cache@v2
@@ -364,7 +364,7 @@ jobs:
     - name: Install Rust toolchain
       uses: dtolnay/rust-toolchain@stable
       with:
-        toolchain: 1.95.0
+        toolchain: 1.101.0
         components: llvm-tools-preview
     - name: Rust cache
       uses: Swatinem/rust-cache@v2

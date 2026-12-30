@@ -62,7 +62,7 @@ log/                 # runtime 檔案日誌輸出目錄
 
 ## 開發環境需求
 
-+ Rust 1.95 以上（`Cargo.toml` 的 `rust-version`）；CI 以 Rust `1.95.0` 與最新 stable 兩條 toolchain 驗證。
++ Rust 1.101 以上（`Cargo.toml` 的 `rust-version`）；CI 以 Rust `1.101.0` 與最新 stable 兩條 toolchain 驗證。
 + PostgreSQL 與 Redis；整合測試需先依 `.github/workflows/rust.yml` 的 SQL 順序（`etc/sql/*.sql`）初始化資料庫。
 + `build.rs` 使用 `protoc-bin-vendored` 取得 vendored `protoc`，並透過 `tonic-prost-build` config 指定 executable；一般情況不需要另外安裝 `protoc` 或設定 `PROTOC` 環境變數。
 + 跨平台 ARM Linux build 腳本會用到 Zig、CMake、`cargo-zigbuild` 或交叉編譯器。
